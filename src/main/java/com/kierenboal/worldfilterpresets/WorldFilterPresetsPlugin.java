@@ -117,8 +117,6 @@ public class WorldFilterPresetsPlugin extends Plugin
 	private volatile boolean running;
 	private boolean supported;
 	private boolean refreshQueued;
-	private boolean previewingInGameFilters;
-	private long previewTicket;
 	private volatile int session;
 	private WorldSortOrder currentWorldSort = WorldSortOrder.DEFAULT;
 	private boolean worldSortKnown;
@@ -200,7 +198,6 @@ public class WorldFilterPresetsPlugin extends Plugin
 
 	private void reset()
 	{
-		previewingInGameFilters = false;
 		refreshQueued = false;
 		closeQuickFilters();
 		messageSession++;
@@ -225,7 +222,6 @@ public class WorldFilterPresetsPlugin extends Plugin
 	{
 		if (event.getGameState() == GameState.LOGIN_SCREEN)
 		{
-			previewingInGameFilters = false;
 			refreshQueued = false;
 			closeQuickFilters();
 			prompts.invalidate();
@@ -315,40 +311,17 @@ public class WorldFilterPresetsPlugin extends Plugin
 		input.onClose(() -> prompts.close(ticket)).build();
 	}
 
-	private void confirmUpdateFromInGame(String id)
+	private void confirmUpdateFromCurrentFilters(Preset target)
 	{
-		restoreScope();
-		long ticket = prompts.begin();
-		previewTicket = ticket;
-		previewingInGameFilters = true;
-		refresh();
-		int generation = session;
-		chatbox.openTextMenuInput("Update this preset with the current in-game settings?")
-			.option("Yes", () -> finish(ticket, () ->
-			{
-				updateFromInGame(id);
-				endInGamePreview(ticket);
-			}))
-			.option("No", () -> finish(ticket, () -> endInGamePreview(ticket)))
-			.onClose(() -> { prompts.close(ticket); dispatch(generation, () -> endInGamePreview(ticket)); }).build();
-	}
-
-	private void updateFromInGame(String id)
-	{
-		Preset preset = repository.find(id);
-		if (preset == null) { return; }
-		int[] filters = readFilters();
-		repository.update(preset.withFilters(filters).withSortOrder(currentWorldSort()));
-		if (id.equals(repository.selected())) { repository.edit(filters); }
-	}
-
-	private void endInGamePreview(long ticket)
-	{
-		if (previewingInGameFilters && previewTicket == ticket)
+		int[] filters = effectiveFilters();
+		WorldSortOrder sortOrder = currentWorldSort();
+		confirm("Update \"" + escaped(target.name) + "\" with the current filters?", false, () ->
 		{
-			previewingInGameFilters = false;
-			refresh();
-		}
+			Preset current = repository.find(target.id);
+			if (current == null || target.id.equals(repository.selected())) { return; }
+			repository.update(current.withFilters(filters).withSortOrder(sortOrder));
+			updateHeader();
+		});
 	}
 
 	private void nameInput(String title, String initial, String exceptId, java.util.function.Consumer<String> done)
@@ -503,7 +476,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 		}
 		if (id == REBUILD && fuzzySearchSupported && settings.allowFuzzySearch())
 		{
-			fuzzyTerm = WorldActivitySearch.decode(previewingInGameFilters ? readFilters() : effectiveFilters());
+			fuzzyTerm = WorldActivitySearch.decode(effectiveFilters());
 		}
 		else if (id == NATIVE_FILTER_PREDICATE && !fuzzyTerm.isEmpty())
 		{
@@ -516,7 +489,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 				stack[index] = fuzzyTerm;
 			}
 		}
-		if (previewingInGameFilters || scopedScript != -1) { return; }
+		if (scopedScript != -1) { return; }
 		int[] values = null;
 		if (id == REBUILD)
 		{
@@ -559,7 +532,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 			}
 			restoreScope();
 		}
-		if (edited && running && supported && !previewingInGameFilters) { queueRefresh(); }
+		if (edited && running && supported) { queueRefresh(); }
 		if (id == 227 || id == 747)
 		{
 			queueHeader();
@@ -697,7 +670,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 	@Subscribe
 	public void onMenuOptionClicked(MenuOptionClicked event)
 	{
-		if (!running || !supported || previewingInGameFilters || event.getId() != 1
+		if (!running || !supported || event.getId() != 1
 			|| event.getMenuAction() != MenuAction.CC_OP)
 		{
 			return;
@@ -840,7 +813,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 
 	private void openQuickSelector(int category)
 	{
-		if (!quickSelectorSupported || prompts.pending() || previewingInGameFilters || !sidebarVisible()) { return; }
+		if (!quickSelectorSupported || prompts.pending() || !sidebarVisible()) { return; }
 		closeQuickSelector();
 		int host = quickSelectorHost();
 		if (host < 0 || client.getWidget(host) == null || client.getComponentTable().get(host) != null) { return; }
@@ -909,7 +882,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 
 	private void openQuickSearch()
 	{
-		if (prompts.pending() || previewingInGameFilters || !sidebarVisible()) { return; }
+		if (prompts.pending() || !sidebarVisible()) { return; }
 		closeQuickSelector();
 		long ticket = prompts.begin();
 		ChatboxTextInput input = chatbox.openTextInput("Enter a search term, or leave blank:")
@@ -1012,7 +985,10 @@ public class WorldFilterPresetsPlugin extends Plugin
 		if (preset == null) { return; }
 		switch (op)
 		{
-			case 2: confirmUpdateFromInGame(id); break;
+			case 2:
+				if (!id.equals(repository.selected())) { confirmUpdateFromCurrentFilters(preset); }
+				else if (repository.dirty()) { save(id); }
+				break;
 			case 3:
 				nameInput("Preset name (up to 80 characters)", preset.name, id, value ->
 				{ Preset current = repository.find(id); if (current != null) { repository.update(current.withName(value)); updateHeader(); } });

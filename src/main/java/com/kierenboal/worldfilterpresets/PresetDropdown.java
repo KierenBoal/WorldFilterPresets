@@ -28,7 +28,7 @@ final class PresetDropdown
 	private static final String HEADER_TITLE = "World Switcher/Filter Config";
 	private static final int ROW_HEIGHT = 18;
 	private static final int SUBMENU_ROW_HEIGHT = 16;
-	private static final String[] CUSTOM_ACTIONS = {"Update with current filters", "Rename", "Change icon", "Remove icon", "Export to clipboard", "Delete"};
+	private static final String[] CUSTOM_ACTIONS = {"Rename", "Change icon", "Remove icon", "Export to clipboard", "Delete"};
 	private final PresetLabelMarquee marquee = new PresetLabelMarquee();
 	private String selectedName = "";
 	private final Client client;
@@ -231,7 +231,8 @@ final class PresetDropdown
 			target.setAction(0, "Use");
 			if (row.custom)
 			{
-				for (int j = 0; j < CUSTOM_ACTIONS.length; j++) { target.setAction(j + 1, CUSTOM_ACTIONS[j]); }
+				target.setAction(1, filterAction(row));
+				for (int j = 0; j < CUSTOM_ACTIONS.length; j++) { target.setAction(j + 2, CUSTOM_ACTIONS[j]); }
 			}
 			target.setAction(7, repository.canMove(row.id, -1, hideClient, hideNone) ? "Move up" : null);
 			target.setAction(8, repository.canMove(row.id, 1, hideClient, hideNone) ? "Move down" : null);
@@ -304,6 +305,12 @@ final class PresetDropdown
 		else { actions.manage(row.id, op); }
 	}
 
+	private String filterAction(Row row)
+	{
+		if (!row.id.equals(repository.selected())) { return "Update with current filters"; }
+		return repository.dirty() ? "Save changes" : null;
+	}
+
 	private void hoverOpenRow(Widget target)
 	{
 		if (!open || !alive() || client.isMenuOpen()) { return; }
@@ -358,7 +365,9 @@ final class PresetDropdown
 		labels.add("Use"); ops.add(1);
 		if (row.custom)
 		{
-			for (int i = 0; i < CUSTOM_ACTIONS.length; i++) { labels.add(CUSTOM_ACTIONS[i]); ops.add(i + 2); }
+			String filterAction = filterAction(row);
+			if (filterAction != null) { labels.add(filterAction); ops.add(2); }
+			for (int i = 0; i < CUSTOM_ACTIONS.length; i++) { labels.add(CUSTOM_ACTIONS[i]); ops.add(i + 3); }
 		}
 		if (repository.canMove(row.id, -1, hideClient, hideNone)) { labels.add("Move up"); ops.add(8); }
 		if (repository.canMove(row.id, 1, hideClient, hideNone)) { labels.add("Move down"); ops.add(9); }

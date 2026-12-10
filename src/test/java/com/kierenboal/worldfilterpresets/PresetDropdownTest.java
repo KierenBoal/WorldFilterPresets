@@ -157,6 +157,38 @@ public class PresetDropdownTest
 	}
 
 	@Test
+	public void saveAndUpdateActionsAgreeInBothMenus()
+	{
+		repository.add("Other", new int[11]);
+		repository.add("Selected", new int[11]);
+		open();
+		assertFilterAction("Selected", null);
+		assertFilterAction("In-game filter", null);
+		assertFilterAction("No filters", null);
+		assertFilterAction("Other", "Update with current filters");
+
+		repository.editSortOrder(WorldSortOrder.PLAYERS_DESC);
+		redraw();
+		assertFilterAction("Unsaved Selected", "Save changes");
+		surface.root.live().stream().filter(w -> "Save changes".equals(w.actions.get(0))).findFirst().get().op(1);
+		assertEquals(Collections.singletonList(2), managed);
+		open();
+		row("Other").op(2);
+		assertEquals(Arrays.asList(2, 2), managed);
+	}
+
+	private void assertFilterAction(String name, String action)
+	{
+		W row = row(name);
+		assertEquals(action, row.actions.get(1));
+		row.listener("OnMouseOverListener", 0, 0);
+		for (String label : Arrays.asList("Save changes", "Update with current filters"))
+		{
+			assertEquals(label.equals(action), surface.root.live().stream().anyMatch(w -> label.equals(w.actions.get(0))));
+		}
+	}
+
+	@Test
 	public void hoverSubmenuOpensImmediatelyAndUsesTheSameActions()
 	{
 		Preset preset = repository.add("A", new int[11]);

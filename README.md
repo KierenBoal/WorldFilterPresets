@@ -36,6 +36,8 @@ Give each preset a name up to **80 characters** long, and even optionally choose
 
 Hover or right-click a preset to rename it, change its icon, move it up or down, or choose whether it shows up in the cog menu. Disable **Enable submenus on hover** in the plugin settings to hide the hover submenus and arrows; right-click actions remain available.
 
+Choose **Save changes** on the selected preset to save your edits. Choose **Update with current filters** on another preset to copy the filters, search term, and sort order you’re currently viewing.
+
 ## Sharing presets
 
 Got a filter you want to share with a mate? Just like tile markers, you can copy a preset to your clipboard and send it over. They can then import it from their clipboard, nice and easy. (Yes it asks if you want to import, and confirms replacements if you re-import something that already exists but is slightly different)
