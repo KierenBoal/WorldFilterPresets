@@ -22,7 +22,7 @@ public class PresetCodecTest
 		PresetRepository state = new PresetRepository(codec, null, ignored -> { });
 		int[] filters = new int[11]; filters[1] = 1503;
 		Preset preset = state.add("Aussie Only", filters).withIcon(2132);
-		assertEquals("{\"v\":\"wfp-1\",\"presets\":[{\"name\":\"Aussie Only\",\"icon\":2132,\"filters\":{\"country\":1503}}]}",
+		assertEquals("{\"v\":\"wfp-1\",\"presets\":[{\"name\":\"Aussie Only\",\"sort\":2,\"icon\":2132,\"filters\":{\"country\":1503}}]}",
 			codec.export(Collections.singletonList(preset)));
 	}
 
@@ -109,8 +109,9 @@ public class PresetCodecTest
 		PresetRepository state = new PresetRepository(codec, null, ignored -> { });
 		Preset preset = state.add("Minimal", new int[11]);
 		JsonObject minimal = json(codec.export(Collections.singletonList(preset))).getAsJsonArray("presets").get(0).getAsJsonObject();
-		assertEquals(1, minimal.size());
+		assertEquals(2, minimal.size());
 		assertEquals("Minimal", minimal.get("name").getAsString());
+		assertEquals(2, minimal.get("sort").getAsInt());
 		int[] filters = new int[11]; filters[1] = 4; filters[5] = 65;
 		JsonObject changed = json(codec.export(Collections.singletonList(preset.withFilters(filters).withCogVisibility(false))))
 			.getAsJsonArray("presets").get(0).getAsJsonObject();

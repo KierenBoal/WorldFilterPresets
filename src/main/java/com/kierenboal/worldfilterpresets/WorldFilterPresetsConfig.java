@@ -15,4 +15,11 @@ public interface WorldFilterPresetsConfig extends Config
 
 	@ConfigItem(keyName = "hideCogPresetMenu", name = "Hide cog preset menu", description = "Hide preset shortcuts from the world-switcher cog's right-click menu", position = 2)
 	default boolean hideCogPresetMenu() { return false; }
+
+	@ConfigItem(keyName = "enableSubmenusOnHover", name = "Enable submenus on hover", description = "Show preset actions in a submenu when hovering over a preset", position = 3)
+	default boolean enableSubmenusOnHover() { return true; }
+
+	@ConfigItem(keyName = "allowFuzzySearch", name = "Allow fuzzy search",
+		description = "Also match activity initials, such as gotr for Guardians of the Rift or tt for Temple Trekking", position = 4)
+	default boolean allowFuzzySearch() { return true; }
 }

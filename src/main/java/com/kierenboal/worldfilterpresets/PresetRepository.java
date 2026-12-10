@@ -17,18 +17,26 @@ final class PresetRepository
 	static final String CUSTOM = "custom";
 	private final PresetCodec codec;
 	private final Consumer<String> persist;
+	private final WorldSortOrder fallbackSortOrder;
 	private final List<Preset> presets;
 	private final List<String> order = new ArrayList<>();
 	private final List<String> hiddenFromCog = new ArrayList<>();
 	private String selected;
 	private int[] working;
+	private WorldSortOrder workingSortOrder;
 	private long revision;
 
 	PresetRepository(PresetCodec codec, String document, Consumer<String> persist)
 	{
+		this(codec, document, persist, WorldSortOrder.DEFAULT);
+	}
+
+	PresetRepository(PresetCodec codec, String document, Consumer<String> persist, WorldSortOrder fallbackSortOrder)
+	{
 		this.codec = codec;
 		this.persist = persist;
-		PresetCodec.Stored stored = codec.load(document);
+		this.fallbackSortOrder = fallbackSortOrder;
+		PresetCodec.Stored stored = codec.load(document, fallbackSortOrder);
 		presets = new ArrayList<>(stored.presets);
 		for (String id : stored.order)
 		{
@@ -49,6 +57,7 @@ final class PresetRepository
 	List<Preset> presets() { return Collections.unmodifiableList(presets); }
 	String selected() { return selected; }
 	int[] working() { return working == null ? null : working.clone(); }
+	WorldSortOrder workingSortOrder() { return workingSortOrder; }
 	Preset find(String id) { return presets.stream().filter(p -> p.id.equals(id)).findFirst().orElse(null); }
 	private boolean isEntry(String id) { return CLIENT.equals(id) || NONE.equals(id) || find(id) != null; }
 	String name(String id)
@@ -57,7 +66,8 @@ final class PresetRepository
 		return preset != null ? preset.name : NONE.equals(id) ? "No filters" : CUSTOM.equals(id) ? "Custom" : "In-game filter";
 	}
 	String selectedName() { return name(selected); }
-	boolean dirty() { Preset preset = find(selected); return preset != null && preset.isDirty(working); }
+	String selectedDisplayName() { return dirty() ? "Unsaved " + selectedName() : selectedName(); }
+	boolean dirty() { Preset preset = find(selected); return preset != null && preset.isDirty(working, workingSortOrder); }
 
 	List<String> visibleEntries(boolean hideClient, boolean hideNone)
 	{
@@ -133,6 +143,7 @@ final class PresetRepository
 		Preset preset = find(id);
 		selected = preset != null || NONE.equals(id) ? id : CLIENT;
 		working = preset != null ? preset.filters() : NONE.equals(selected) ? new int[11] : null;
+		workingSortOrder = preset != null ? preset.sortOrder : fallbackSortOrder;
 	}
 
 	void edit(int[] values)
@@ -143,11 +154,23 @@ final class PresetRepository
 		if (NONE.equals(selected) && !Arrays.equals(working, new int[11])) { selected = CUSTOM; }
 	}
 
+	void editSortOrder(WorldSortOrder value)
+	{
+		if (value == null || workingSortOrder == value) { return; }
+		workingSortOrder = value;
+		if (find(selected) != null) { revision++; }
+	}
+
 	Preset add(String name, int[] filters)
+	{
+		return add(name, filters, fallbackSortOrder);
+	}
+
+	Preset add(String name, int[] filters, WorldSortOrder sortOrder)
 	{
 		String label = normalizeName(name, defaultName());
 		validateName(label, null);
-		Preset preset = new Preset(UUID.randomUUID().toString(), label, -1, filters, new JsonObject(), new JsonObject());
+		Preset preset = new Preset(UUID.randomUUID().toString(), label, -1, true, sortOrder, filters, new JsonObject(), new JsonObject());
 		presets.add(preset);
 		order.add(preset.id);
 		selectInternal(preset.id);
@@ -162,7 +185,14 @@ final class PresetRepository
 			if (presets.get(i).id.equals(preset.id))
 			{
 				validateName(preset.name, preset.id);
-				presets.set(i, preset.withName(preset.name.strip()));
+				Preset existing = presets.get(i);
+				Preset updated = preset.withName(preset.name.strip());
+				presets.set(i, updated);
+				if (selected.equals(updated.id))
+				{
+					if (!Arrays.equals(existing.filters(), updated.filters())) { working = updated.filters(); }
+					if (existing.sortOrder != updated.sortOrder) { workingSortOrder = updated.sortOrder; }
+				}
 				save();
 				return;
 			}
@@ -195,6 +225,7 @@ final class PresetRepository
 				if (presets.get(i).id.equals(replacement.id)) { presets.set(i, replacement); break; }
 			}
 			if (selected.equals(replacement.id)) { working = replacement.filters(); }
+			if (selected.equals(replacement.id)) { workingSortOrder = replacement.sortOrder; }
 		}
 		for (Preset addition : plan.additions) { presets.add(addition); order.add(addition.id); }
 		sortPresets();

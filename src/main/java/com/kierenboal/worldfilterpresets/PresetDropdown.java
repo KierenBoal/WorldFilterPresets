@@ -22,7 +22,6 @@ final class PresetDropdown
 		void add();
 		void manage(String id, int op);
 		void bulk(int op);
-		void nextTick(Runnable action);
 	}
 
 	private static final int TARGET_WIDTH = 210;
@@ -58,8 +57,8 @@ final class PresetDropdown
 	private PresetRepository repository;
 	private boolean hideClient;
 	private boolean hideNone;
+	private boolean submenusOnHover = true;
 	private volatile boolean open;
-	private boolean opening;
 	private boolean holdOpen;
 	private boolean removed;
 	private int offset;
@@ -99,12 +98,8 @@ final class PresetDropdown
 			if (op == 1)
 			{
 				client.playSoundEffect(2266);
-				if (open || opening) { close(); }
-				else
-				{
-					opening = true;
-					actions.nextTick(() -> { if (opening && alive()) { opening = false; expand(); } });
-				}
+				if (open) { close(); }
+				else { expand(); }
 			}
 			else { close(); actions.bulk(op); }
 		});
@@ -127,10 +122,16 @@ final class PresetDropdown
 
 	void update(PresetRepository repository, boolean hideClient, boolean hideNone)
 	{
+		update(repository, hideClient, hideNone, true);
+	}
+
+	void update(PresetRepository repository, boolean hideClient, boolean hideNone, boolean submenusOnHover)
+	{
 		this.repository = repository;
 		this.hideClient = hideClient;
 		this.hideNone = hideNone;
-		String name = repository.selectedName() + (repository.dirty() ? " *" : "");
+		this.submenusOnHover = submenusOnHover;
+		String name = repository.selectedDisplayName();
 		Preset selected = repository.find(repository.selected());
 		int icon = selected == null || !validIcon(selected.icon) ? -1 : selected.icon;
 		selectedIcon.setHidden(icon < 0);
@@ -169,7 +170,8 @@ final class PresetDropdown
 		for (String id : repository.visibleEntries(hideClient, hideNone))
 		{
 			Preset preset = repository.find(id);
-			rows.add(new Row(id, repository.name(id), preset == null ? -1 : preset.icon, preset != null));
+			String name = id.equals(repository.selected()) ? repository.selectedDisplayName() : repository.name(id);
+			rows.add(new Row(id, name, preset == null ? -1 : preset.icon, preset != null));
 		}
 	}
 
@@ -184,7 +186,7 @@ final class PresetDropdown
 		{
 			if (rows.get(i).id.equals(repository.selected())) { offset = Math.max(0, i - 3); break; }
 		}
-		update(repository, hideClient, hideNone);
+		update(repository, hideClient, hideNone, submenusOnHover);
 	}
 
 	private void drawPopup()
@@ -239,10 +241,10 @@ final class PresetDropdown
 			target.setOnMouseOverListener((JavaScriptCallback) event ->
 			{
 				target.setTextColor(0x625539);
-				if (submenuBounds != null && hoveredRow != null && hoveredRow.widget != target) { hoverOpenRow(target); }
+				if (submenusOnHover && (hoveredRow == null || hoveredRow.widget != target)) { hoverOpenRow(target); }
 			});
 			target.setOnMouseLeaveListener((JavaScriptCallback) event ->
-				target.setTextColor(submenuBounds != null && hoveredRow != null && hoveredRow.widget == target ? 0x625539 : baseColor));
+				target.setTextColor(this.submenusOnHover && submenuBounds != null && hoveredRow != null && hoveredRow.widget == target ? 0x625539 : baseColor));
 			target.setOnOpListener((JavaScriptCallback) event ->
 			{
 				if (!alive() || !open || !popup.contains(target)) { return; }
@@ -252,9 +254,13 @@ final class PresetDropdown
 			boolean hasIcon = validIcon(row.icon);
 			if (hasIcon) { PresetItemIcons.configure(child(root, popup, WidgetType.GRAPHIC, localX + 5, rowY + 3, 13, 12), row.icon, 12); }
 			Widget label = text(root, popup, localX + (hasIcon ? 22 : 5), rowY, rowWidth - (hasIcon ? 40 : 23), ROW_HEIGHT, "");
-			label.setText(row.id.equals(repository.selected()) ? selectedLabel(label, row.name) : ellipsize(label, row.name));
-			text(root, popup, localX + rowWidth - 13, rowY, 12, ROW_HEIGHT, ">");
-			hovers.add(new Hover(target, row));
+			label.setText(row.id.equals(repository.selected()) && !repository.dirty()
+				? selectedLabel(label, row.name) : ellipsize(label, row.name));
+			if (submenusOnHover)
+			{
+				text(root, popup, localX + rowWidth - 13, rowY, 12, ROW_HEIGHT, ">");
+				hovers.add(new Hover(target, row));
+			}
 		}
 		int addY = localY + visibleRows * ROW_HEIGHT;
 		Widget add = rectangle(root, popup, localX + 1, addY, width - 2, ROW_HEIGHT - 1, 0x302b22);
@@ -313,10 +319,11 @@ final class PresetDropdown
 		}
 	}
 
-	/** Called on game ticks, keeping the submenu open while crossing into it. */
-	void gameTick()
+	/** Keep the submenu open while crossing into it. */
+	void updateHover()
 	{
 		if (!open || !alive() || client.isMenuOpen()) { return; }
+		if (!submenusOnHover) { closeSubmenu(); return; }
 		net.runelite.api.Point point = client.getMouseCanvasPosition();
 		if (submenuBounds != null && submenuBounds.contains(point.getX(), point.getY())) { return; }
 		Hover over = null;
@@ -427,7 +434,7 @@ final class PresetDropdown
 	{
 		if (!alive() || frame.isHidden() || client.getWidget(InterfaceID.WorldswitcherOptions.FRAME) != frame)
 		{ close(); return; }
-		if (frame.getWidth() != lastFrameWidth) { update(repository, hideClient, hideNone); }
+		if (frame.getWidth() != lastFrameWidth) { update(repository, hideClient, hideNone, submenusOnHover); }
 		updateCaption();
 		if (!open) { return; }
 		long press = client.getMouseLastPressedMillis();
@@ -443,7 +450,8 @@ final class PresetDropdown
 		Rectangle anchor = button.getBounds();
 		Rectangle bounds = root.getBounds().intersection(new Rectangle(0, 0, client.getCanvasWidth(), client.getCanvasHeight()));
 		if (!anchor.equals(lastAnchor) || !bounds.equals(lastRoot))
-		{ update(repository, hideClient, hideNone); }
+		{ update(repository, hideClient, hideNone, submenusOnHover); }
+		updateHover();
 	}
 
 	private boolean validIcon(int id) { return id >= 0 && id < client.getItemCount(); }
@@ -459,7 +467,7 @@ final class PresetDropdown
 	{
 		if (!alive() || client.isMenuOpen()) { return; }
 		net.runelite.api.Point point = client.getMouseCanvasPosition();
-		if (!open && button.contains(point)) { manager.add(new Tooltip(Text.escapeJagex(repository.selectedName()))); }
+		if (!open && button.contains(point)) { manager.add(new Tooltip(Text.escapeJagex(repository.selectedDisplayName()))); }
 		else if (open)
 		{
 			for (Hover hover : hovers)
@@ -472,12 +480,11 @@ final class PresetDropdown
 	void close()
 	{
 		holdOpen = false;
-		opening = false;
 		open = false;
 		closeSubmenu();
 		deleteWidgets(root, popup);
 		hovers.clear();
-		if (!removed && repository != null && alive()) { update(repository, hideClient, hideNone); }
+		if (!removed && repository != null && alive()) { update(repository, hideClient, hideNone, submenusOnHover); }
 	}
 
 	void holdOpen() { holdOpen = true; }

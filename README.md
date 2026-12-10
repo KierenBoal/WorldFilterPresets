@@ -11,9 +11,15 @@ To configure, open the `Configure World Switcher` popup and use the custom dropd
 
 You can also quickly swap presets straight from the world hopper by right-clicking the cog, so you don't even need to open the menu to swap!
 
+In the in-game world hopper, right-click the membership, region, or world type column heading and choose **Filter**. The world type heading also has **Search**. Edits to a saved preset appear as `Unsaved <name>` until you save or discard them or restore the original settings.
+
+Search matches text at the start, middle, or end of an activity name, regardless of case. For **Guardians of the Rift**, `guard`, `of the`, and `rift` all match.
+
+**Allow fuzzy search** is on by default and also matches consecutive word initials. For example, `gotr` finds **Guardians of the Rift** and **Hardcore World - Guardians of the Rift**, and `tt` matches **Temple Trekking**. Turn it off in the plugin settings to use literal matches only.
+
 ## Presets for whatever activity you're doing
 
-You can add as many presets as you want, mix and match filters and search terms. Here are some examples:
+You can add as many presets as you want, mix and match filters and search terms. Presets also remember the world's selected sort column and direction. An import without a sort value keeps the sort order currently selected in your client. Here are some examples:
 
 - **No filters** shows all worlds. Super handy when you just want to quickly swap between your current filter and the full world list.
 - **Themed worlds** remembers search terms, so you can filter by activity.
@@ -28,7 +34,7 @@ You can add as many presets as you want, mix and match filters and search terms.
 
 Give each preset a name up to **80 characters** long, and even optionally choose an in-game item icon to show alongside it. Makes it a bit easier to spot the preset you're looking for at a glance!
 
-Hover or right-click a preset to rename it, change its icon, move it up or down, or choose whether it shows up in the cog menu.
+Hover or right-click a preset to rename it, change its icon, move it up or down, or choose whether it shows up in the cog menu. Disable **Enable submenus on hover** in the plugin settings to hide the hover submenus and arrows; right-click actions remain available.
 
 ## Sharing presets
 
@@ -41,8 +47,18 @@ Right-click a preset and choose **Export to clipboard** to copy one, or right-cl
 The format is Here's a simple **Aussie Only** preset you can copy and import:
 
 ```json
-{"v":"wfp-1","presets":[{"name":"Aussie Only","icon":2132,"filters":{"country": 1503}}]}
+{"v":"wfp-1","presets":[{"name":"Aussie Only","icon":2132,"sort":2,"filters":{"country":1503}}]}
 ```
+
+## Testing the workspace build
+
+Launch the plugin from this checkout in RuneLite developer safe mode so the client uses the local build in place of the installed Plugin Hub version.
+
+```powershell
+.\gradlew.bat test run --args="--developer-mode --debug --safe-mode"
+```
+
+With **Allow fuzzy search** on, try `gotr` and `rift` from both the full world switcher and the world type column's right-click **Search** option.
 
 ---
 

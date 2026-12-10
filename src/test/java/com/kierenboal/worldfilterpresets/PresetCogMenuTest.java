@@ -15,7 +15,7 @@ import static org.junit.Assert.*;
 public class PresetCogMenuTest
 {
 	@Test
-	public void selectedPresetIsHighlightedWhenMenuIsOpened() throws Exception
+	public void allPresetNamesAreYellowAndOnlySelectedPresetHasAStar() throws Exception
 	{
 		PresetRepository state = new PresetRepository(PresetTestSupport.codec(), null, value -> { });
 		Preset preset = state.add("A", new int[11]);
@@ -24,7 +24,8 @@ public class PresetCogMenuTest
 		state.select(preset.id);
 		M menu = populate(state);
 		assertEquals("<col=ffff00>A*</col>", menu.target("A"));
-		assertEquals("In-game filter", menu.target("In-game filter"));
+		assertEquals("<col=ffff00>In-game filter</col>", menu.target("In-game filter"));
+		assertEquals("<col=ffff00>No filters</col>", menu.target("No filters"));
 		state.select(PresetRepository.NONE);
 		assertEquals("<col=ffff00>No filters*</col>", populate(state).target("No filters"));
 	}
@@ -58,6 +59,7 @@ public class PresetCogMenuTest
 		assertEquals("In-game filter", targets.get(0));
 		assertEquals("No filters", targets.get(1));
 		assertEquals("Preset 499", targets.get(targets.size() - 1));
+		assertEquals("<col=ffff00>Preset 499</col>", menu.target("Preset 499"));
 	}
 
 	private M populate(PresetRepository repository) throws Exception
@@ -89,12 +91,44 @@ public class PresetCogMenuTest
 		M menu = new M();
 		menu.api.createMenuEntry(0).setOption("Cancel");
 		menu.api.createMenuEntry(1).setOption("Configure").setParam1(InterfaceID.Worldswitcher.OPTIONS);
+		return populate(repository, settings, menu);
+	}
+
+	@Test
+	public void sidebarSortMenusIncludeMappedActionsEvenWhenCogPresetsAreHidden() throws Exception
+	{
+		PresetRepository repository = new PresetRepository(PresetTestSupport.codec(), null, value -> { });
+		WorldFilterPresetsConfig settings = new WorldFilterPresetsConfig()
+		{
+			@Override public boolean hideCogPresetMenu() { return true; }
+		};
+		int[] headers = {InterfaceID.Worldswitcher.SORT_MEMBER, InterfaceID.Worldswitcher.SORT_NUMBER,
+			InterfaceID.Worldswitcher.SORT_COUNTRY, InterfaceID.Worldswitcher.SORT_PLAYERS, InterfaceID.Worldswitcher.SORT_THEME};
+		int[] categories = {1, 0, 2, 0, 3};
+		for (int i = 0; i < headers.length; i++)
+		{
+			M menu = new M();
+			menu.api.createMenuEntry(0).setOption("Cancel");
+			menu.api.createMenuEntry(1).setOption("Sort").setParam1(headers[i]);
+			populate(repository, settings, menu);
+			List<String> options = new ArrayList<>();
+			menu.entries.forEach(entry -> options.add(entry.getOption()));
+			assertEquals(categories[i], WorldFilterPresetsPlugin.quickFilterCategory(headers[i]));
+			assertEquals(categories[i] == 0 ? Arrays.asList("Cancel", "Sort")
+				: categories[i] == 3 ? Arrays.asList("Cancel", "Search", "Filter", "Sort")
+				: Arrays.asList("Cancel", "Filter", "Sort"), options);
+		}
+	}
+
+	private M populate(PresetRepository repository, WorldFilterPresetsConfig settings, M menu) throws Exception
+	{
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
 			(object, method, args) -> method.getName().equals("getMenu") ? menu.api : null);
 		WorldFilterPresetsPlugin plugin = new WorldFilterPresetsPlugin();
 		set(plugin, "repository", repository); set(plugin, "client", client);
 		set(plugin, "settings", settings);
 		set(plugin, "running", true); set(plugin, "supported", true);
+		set(plugin, "quickSelectorSupported", true);
 		MenuOpened event = new MenuOpened(); event.setMenuEntries(menu.api.getMenuEntries());
 		plugin.onMenuOpened(event);
 		return menu;
@@ -160,7 +194,7 @@ public class PresetCogMenuTest
 		private String presetName(String target)
 		{
 			String name = Text.removeTags(target);
-			return target.startsWith("<col=ffff00>") ? name.substring(0, name.length() - 1) : name;
+			return name.endsWith("*") ? name.substring(0, name.length() - 1) : name;
 		}
 	}
 }

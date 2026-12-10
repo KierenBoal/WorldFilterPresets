@@ -5,6 +5,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import net.runelite.api.Client;
 import net.runelite.api.ScriptEvent;
@@ -27,6 +28,121 @@ public class PresetListenerTest
 	private Widget source;
 	private int operation = -1;
 	private int executions;
+	private final Object[] objectStack = new Object[2];
+	private final int[] intStack = new int[5];
+
+	@Test
+	public void fuzzySearchSubstitutesOnlyThePredicateArgumentDuringARebuild() throws Exception
+	{
+		setup(() -> { });
+		set("fuzzySearchSupported", true);
+		int[] filters = new int[11];
+		// Native search codes are one-based indices into 0123456789abcdefghijklmnopqrstuvwxyz _-.
+		filters[3] = 17; filters[4] = 25; filters[5] = 30; filters[6] = 28;
+		PresetRepository repository = (PresetRepository) get("repository");
+		repository.edit(filters);
+		String activity = "Hardcore World - Guardians of the Rift";
+		objectStack[1] = activity;
+		configureFuzzySearch(false);
+		plugin.onScriptPreFired(new ScriptPreFired(892));
+		plugin.onScriptPreFired(new ScriptPreFired(7295));
+		plugin.onScriptPostFired(new ScriptPostFired(892));
+		assertEquals(activity, objectStack[1]);
+
+		set("settings", new WorldFilterPresetsConfig() { });
+		plugin.onScriptPreFired(new ScriptPreFired(892));
+		plugin.onScriptPreFired(new ScriptPreFired(7295));
+		assertEquals("gotr", objectStack[1]);
+		objectStack[1] = "Guardians of some other Rift";
+		plugin.onScriptPreFired(new ScriptPreFired(7295));
+		assertEquals("Guardians of some other Rift", objectStack[1]);
+		plugin.onScriptPostFired(new ScriptPostFired(892));
+		objectStack[1] = activity;
+		plugin.onScriptPreFired(new ScriptPreFired(7295));
+		assertEquals(activity, objectStack[1]);
+	}
+
+	@Test
+	public void literalMatchesAtEveryPositionWithFuzzySearchOnOrOff() throws Exception
+	{
+		setup(() -> { });
+		set("fuzzySearchSupported", true);
+		for (boolean fuzzy : new boolean[]{false, true})
+		{
+			configureFuzzySearch(fuzzy);
+			String activity = "Guardians of the Rift";
+			assertTrue(matchesInWorldList("GUARD", activity));
+			assertTrue(matchesInWorldList("Of The", activity));
+			assertTrue(matchesInWorldList("rIfT", activity));
+			assertTrue(matchesInWorldList("frac", "The Fractured Archive"));
+			assertFalse(matchesInWorldList("castle", activity));
+		}
+	}
+
+	@Test
+	public void fuzzySearchMatchesConsecutiveInitialsForDifferentActivities() throws Exception
+	{
+		setup(() -> { });
+		set("fuzzySearchSupported", true);
+		for (boolean fuzzy : new boolean[]{false, true})
+		{
+			configureFuzzySearch(fuzzy);
+			assertEquals(fuzzy, matchesInWorldList("GoTR", "Guardians of the Rift"));
+			assertEquals(fuzzy, matchesInWorldList("gotr", "Hardcore World - Guardians of the Rift"));
+			assertEquals(fuzzy, matchesInWorldList("tfa", "The Fractured Archive"));
+			assertEquals(fuzzy, matchesInWorldList("tt", "Temple Trekking"));
+			assertFalse(matchesInWorldList("tt", "Temple of Trekking"));
+		}
+	}
+
+	private boolean matchesInWorldList(String term, String activity) throws Exception
+	{
+		int[] filters = new int[11];
+		int offset = MASKS.length;
+		for (char ch : term.toLowerCase(Locale.ROOT).toCharArray())
+		{
+			filters[offset++] = "0123456789abcdefghijklmnopqrstuvwxyz _-".indexOf(ch) + 1;
+		}
+		PresetRepository repository = (PresetRepository) get("repository");
+		repository.edit(filters);
+		plugin.onScriptPreFired(new ScriptPreFired(892));
+		try
+		{
+			objectStack[1] = activity;
+			plugin.onScriptPreFired(new ScriptPreFired(7295));
+			// The native predicate lowercases its activity and checks for the stored search term.
+			return ((String) objectStack[1]).toLowerCase(Locale.ROOT)
+				.contains(WorldActivitySearch.decode(filters));
+		}
+		finally
+		{
+			plugin.onScriptPostFired(new ScriptPostFired(892));
+		}
+	}
+
+	private void configureFuzzySearch(boolean enabled) throws Exception
+	{
+		set("settings", new WorldFilterPresetsConfig()
+		{
+			@Override public boolean allowFuzzySearch() { return enabled; }
+		});
+	}
+
+	@Test
+	public void quickSelectorUsesItsOwnPopupHostAndTemporarilySuppliesTheCategory() throws Exception
+	{
+		setup(() -> { });
+		set("openingQuickSelector", true);
+		set("quickCategory", 2);
+		intStack[4] = net.runelite.api.gameval.InterfaceID.WorldswitcherOptions.POPUP;
+		plugin.onScriptPreFired(new ScriptPreFired(4206));
+		assertEquals(net.runelite.api.gameval.InterfaceID.WorldswitcherFilter.UNIVERSE, intStack[4]);
+		masks.put(14979, 1);
+		plugin.onScriptPreFired(new ScriptPreFired(7288));
+		assertEquals(Integer.valueOf(2), masks.get(14979));
+		plugin.onScriptPostFired(new ScriptPostFired(7288));
+		assertEquals(Integer.valueOf(1), masks.get(14979));
+	}
 
 	@Test
 	public void refreshPreservesContextAndUsesDefaultScriptRestrictions() throws Exception
@@ -111,6 +227,10 @@ public class PresetListenerTest
 				case "setVarbit": masks.put((int) args[0], (int) args[1]); return null;
 				case "getVarcIntValue": return search.getOrDefault((int) args[0], 0);
 				case "getVarcMap": return search;
+				case "getObjectStack": return objectStack;
+				case "getObjectStackSize": return objectStack.length;
+				case "getIntStack": return intStack;
+				case "getIntStackSize": return intStack.length;
 				default: throw new AssertionError("Unexpected client call: " + method.getName());
 			}
 		});

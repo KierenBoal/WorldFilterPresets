@@ -54,17 +54,27 @@ final class PresetCodec
 
 	List<Preset> importPresets(String text)
 	{
-		List<Preset> result = decode(root(text, false), false);
+		return importPresets(text, WorldSortOrder.DEFAULT);
+	}
+
+	List<Preset> importPresets(String text, WorldSortOrder fallbackSortOrder)
+	{
+		List<Preset> result = decode(root(text, false), false, fallbackSortOrder);
 		if (result.isEmpty()) { throw invalid("The clipboard contains no presets."); }
 		return result;
 	}
 
 	Stored load(String text)
 	{
+		return load(text, WorldSortOrder.DEFAULT);
+	}
+
+	Stored load(String text, WorldSortOrder fallbackSortOrder)
+	{
 		if (text == null || text.isBlank()) { return new Stored(new ArrayList<>(), PresetRepository.CLIENT, new ArrayList<>(), new ArrayList<>()); }
 		JsonObject root = root(text, true);
 		String selected = root.has("selected") ? string(root.get("selected"), "selected") : PresetRepository.CLIENT;
-		return new Stored(decode(root, true), selected, strings(root, "order"), strings(root, "hiddenFromCog"));
+		return new Stored(decode(root, true, fallbackSortOrder), selected, strings(root, "order"), strings(root, "hiddenFromCog"));
 	}
 
 	private JsonObject envelope(List<Preset> presets, boolean internal)
@@ -88,6 +98,7 @@ final class PresetCodec
 		object.remove("id");
 		if (internal) { object.addProperty("id", preset.id); }
 		object.addProperty("name", preset.name);
+		object.addProperty("sort", preset.sortOrder.value());
 		object.remove("icon");
 		if (preset.icon >= 0) { object.addProperty("icon", preset.icon); }
 		object.remove("showInCogMenu");
@@ -156,7 +167,7 @@ final class PresetCodec
 		catch (JsonParseException | IOException | NullPointerException ex) { throw invalid("Invalid preset JSON."); }
 	}
 
-	private List<Preset> decode(JsonObject root, boolean internal)
+	private List<Preset> decode(JsonObject root, boolean internal, WorldSortOrder fallbackSortOrder)
 	{
 		if (!root.has("presets") || !root.get("presets").isJsonArray()) { throw invalid("presets must be an array."); }
 		List<Preset> result = new ArrayList<>();
@@ -175,6 +186,7 @@ final class PresetCodec
 				if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean()) { throw invalid("showInCogMenu must be a boolean."); }
 				showInCog = value.getAsBoolean();
 			}
+			WorldSortOrder sortOrder = data.has("sort") ? WorldSortOrder.fromValue(integer(data.remove("sort"), "sort")) : fallbackSortOrder;
 			JsonElement idValue = data.remove("id");
 			String id = internal ? string(idValue, "id") : UUID.randomUUID().toString();
 			if (internal)
@@ -203,7 +215,7 @@ final class PresetCodec
 					}
 				}
 			}
-			result.add(new Preset(id, name, icon, showInCog, values, data, filters));
+			result.add(new Preset(id, name, icon, showInCog, sortOrder, values, data, filters));
 		}
 		PresetNames.validate(result);
 		return result;

@@ -22,7 +22,6 @@ public class PresetDropdownTest
 	private final List<Integer> bulk = new ArrayList<>();
 	private final List<String> selected = new ArrayList<>();
 	private final List<Integer> managed = new ArrayList<>();
-	private final List<Runnable> queued = new ArrayList<>();
 	private final PresetDropdown dropdown = new PresetDropdown(surface.client, surface.frame.api, new PresetDropdown.Actions()
 	{
 		public void select(String id) { selected.add(id); }
@@ -34,7 +33,6 @@ public class PresetDropdownTest
 			if (op == 10) { repository.toggleCog(id); }
 		}
 		public void bulk(int op) { bulk.add(op); }
-		public void nextTick(Runnable action) { queued.add(action); }
 	});
 
 	private W header()
@@ -45,31 +43,21 @@ public class PresetDropdownTest
 	{
 		dropdown.update(repository, false, false);
 		header().op(1);
-		assertFalse(dropdown.isOpen());
-		tick();
 		assertTrue(dropdown.isOpen());
-	}
-	private void tick()
-	{
-		List<Runnable> actions = new ArrayList<>(queued);
-		queued.clear();
-		actions.forEach(Runnable::run);
 	}
 	private void redraw() { dropdown.update(repository, false, false); }
 
 	@Test
-	public void openingWaitsForTickAndCanBeCancelledBeforeIt()
+	public void clickOpensAndClosesImmediately()
 	{
 		dropdown.update(repository, false, false);
 		header().op(1);
-		assertFalse(dropdown.isOpen());
+		assertTrue(dropdown.isOpen());
 		assertEquals(Collections.singletonList(2266), surface.sounds);
-		dropdown.close();
-		tick();
+		header().op(1);
 		assertFalse(dropdown.isOpen());
 		header().op(1);
 		dropdown.remove();
-		tick();
 		assertFalse(dropdown.isOpen());
 	}
 	private W row(String name)
@@ -108,7 +96,7 @@ public class PresetDropdownTest
 		open();
 		Rectangle bounds = row("A").api.getBounds();
 		surface.mouse = new Point(bounds.x + 5, bounds.y + 5);
-		dropdown.gameTick();
+		dropdown.updateHover();
 		W move = surface.root.live().stream().filter(w -> "Move up".equals(w.actions.get(0))).findFirst().get();
 		Rectangle moveBounds = move.api.getBounds();
 		surface.mouse = new Point(moveBounds.x + 5, moveBounds.y + 5);
@@ -136,7 +124,40 @@ public class PresetDropdownTest
 	}
 
 	@Test
-	public void hoverSubmenuOpensAfterOneTickAndUsesTheSameActions()
+	public void dirtyPresetUsesUnsavedNameInTheCaptionAndSelectedRow()
+	{
+		int[] saved = new int[11];
+		Preset preset = repository.add("A", saved);
+		int[] edited = saved.clone();
+		edited[1] = 2;
+		repository.edit(edited);
+		open();
+		assertTrue(surface.frame.live().stream().anyMatch(w -> "Unsaved A".equals(w.api.getText())));
+		assertEquals(0x514830, row("Unsaved A").api.getTextColor());
+		assertEquals("A", repository.find(preset.id).name);
+		assertArrayEquals(saved, repository.find(preset.id).filters());
+
+		repository.edit(saved);
+		redraw();
+		assertEquals(0x514830, row("A").api.getTextColor());
+		assertTrue(surface.frame.live().stream().anyMatch(w -> "A".equals(w.api.getText())));
+
+		repository.edit(edited);
+		repository.update(repository.find(preset.id).withFilters(edited));
+		redraw();
+		assertFalse(repository.dirty());
+		assertEquals(0x514830, row("A").api.getTextColor());
+
+		repository.edit(saved);
+		repository.select(PresetRepository.CLIENT);
+		repository.select(preset.id);
+		redraw();
+		assertEquals(0x514830, row("A").api.getTextColor());
+		assertArrayEquals(edited, repository.working());
+	}
+
+	@Test
+	public void hoverSubmenuOpensImmediatelyAndUsesTheSameActions()
 	{
 		Preset preset = repository.add("A", new int[11]);
 		repository.select(PresetRepository.CLIENT);
@@ -146,7 +167,7 @@ public class PresetDropdownTest
 		Rectangle bounds = row.api.getBounds();
 		surface.mouse = new Point(bounds.x + 5, bounds.y + 5);
 		assertFalse(surface.root.live().stream().anyMatch(w -> "Rename".equals(w.actions.get(0))));
-		dropdown.gameTick();
+		row.listener("OnMouseOverListener", 0, 0);
 		W rename = surface.root.live().stream().filter(w -> "Rename".equals(w.actions.get(0))).findFirst().get();
 		assertTrue(surface.root.live().stream().anyMatch(w -> "Move up".equals(w.actions.get(0))));
 		assertTrue(surface.root.live().stream().anyMatch(w -> "Export to clipboard".equals(w.actions.get(0))));
@@ -156,16 +177,16 @@ public class PresetDropdownTest
 		surface.mouse = new Point(menuRow.x + 5, menuRow.y + 5);
 		row.listener("OnMouseLeaveListener", 0, 0);
 		assertEquals(0x625539, row.api.getTextColor());
-		dropdown.gameTick();
+		dropdown.updateHover();
 		surface.mouse = new Point(menuRow.x + menuRow.width + 10, menuRow.y + 5);
-		dropdown.gameTick();
+		dropdown.updateHover();
 		assertTrue(surface.root.live().stream().anyMatch(w -> "Rename".equals(w.actions.get(0))));
 		surface.mouse = new Point(menuRow.x + menuRow.width + 50, menuRow.y + 5);
-		dropdown.gameTick();
+		dropdown.updateHover();
 		assertFalse(surface.root.live().stream().anyMatch(w -> "Rename".equals(w.actions.get(0))));
 		assertEquals(0x302b22, row.api.getTextColor());
 		surface.mouse = new Point(bounds.x + 5, bounds.y + 5);
-		dropdown.gameTick();
+		dropdown.updateHover();
 		W use = surface.root.live().stream().filter(w -> "Use".equals(w.actions.get(0)) && w.api.getName() == null).findFirst().get();
 		use.op(1);
 		assertEquals(Collections.singletonList(preset.id), selected);
@@ -180,7 +201,7 @@ public class PresetDropdownTest
 		Rectangle first = row("In-game filter").api.getBounds();
 		Rectangle second = row("No filters").api.getBounds();
 		surface.mouse = new Point(first.x + 5, first.y + 5);
-		dropdown.gameTick();
+		dropdown.updateHover();
 		surface.mouse = new Point(second.x + 5, second.y + 5);
 		row("No filters").listener("OnMouseOverListener", 0, 0);
 		assertTrue(surface.root.live().stream().anyMatch(w -> "Show in cog menu: <col=00ff00>On</col>".equals(w.actions.get(0))));
