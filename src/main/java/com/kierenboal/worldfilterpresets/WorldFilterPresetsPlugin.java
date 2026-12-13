@@ -20,6 +20,8 @@ import net.runelite.api.GameState;
 import net.runelite.api.MenuAction;
 import net.runelite.api.Menu;
 import net.runelite.api.MenuEntry;
+import net.runelite.api.Player;
+import net.runelite.api.coords.LocalPoint;
 import net.runelite.api.WidgetNode;
 import net.runelite.api.events.*;
 import net.runelite.api.gameval.InterfaceID;
@@ -32,6 +34,7 @@ import net.runelite.client.events.ProfileChanged;
 import net.runelite.client.game.ItemManager;
 import net.runelite.client.game.chatbox.ChatboxPanelManager;
 import net.runelite.client.game.chatbox.ChatboxTextInput;
+import net.runelite.client.game.chatbox.ChatboxTextMenuInput;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
 import net.runelite.client.util.Text;
@@ -96,6 +99,8 @@ public class WorldFilterPresetsPlugin extends Plugin
 	private boolean fuzzySearchSupported;
 	private String fuzzyTerm = "";
 	private ChatboxTextInput quickSearch;
+	private ChatboxTextMenuInput resetPrompt;
+	private LocalPoint resetOrigin;
 	private final KeyListener escapeListener = new KeyListener()
 	{
 		public void keyTyped(KeyEvent event) { }
@@ -643,6 +648,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 		if (scopedScript != -1) { restoreScope(); }
 		restoreQuickCategory();
 		fuzzyTerm = "";
+		if (resetPrompt != null && resetInterrupted()) { cancelQuickReset(); }
 		if ((quickSelector != null || quickSearch != null) && !sidebarVisible()) { closeQuickFilters(); }
 		else if (quickSelector != null && !quickSelectorLinked()) { closeQuickSelector(); }
 		applyPendingWorldSort();
@@ -781,6 +787,11 @@ public class WorldFilterPresetsPlugin extends Plugin
 	@Subscribe
 	public void onMenuOptionClicked(MenuOptionClicked event)
 	{
+		if (resetPrompt != null)
+		{
+			Widget container = chatbox.getContainerWidget();
+			if (container == null || event.getParam1() != container.getId()) { cancelQuickReset(); }
+		}
 		if (!running || !supported || event.getId() != 1
 			|| event.getMenuAction() != MenuAction.CC_OP)
 		{
@@ -925,11 +936,59 @@ public class WorldFilterPresetsPlugin extends Plugin
 	private void requestQuickReset()
 	{
 		if (prompts.pending()) { return; }
-		if (settings.confirmClearingFilters())
+		if (!settings.confirmClearingFilters())
 		{
-			confirm("Clear all unlocked world filters?", false, this::resetFilters);
+			applyQuickReset();
+			return;
 		}
-		else { resetFilters(); }
+		Player player = client.getLocalPlayer();
+		if (player == null || player.isInteracting()) { return; }
+		resetOrigin = player.getLocalLocation();
+		long ticket = prompts.begin();
+		var input = chatbox.openTextMenuInput("Discard changes and clear unlocked world filters?");
+		resetPrompt = input;
+		input.option("Yes", () -> finish(ticket, this::applyQuickReset))
+			.option("No", () -> finish(ticket, () -> { }))
+			.onClose(() ->
+			{
+				if (resetPrompt == input) { resetPrompt = null; }
+				prompts.close(ticket);
+			}).build();
+	}
+
+	private boolean resetInterrupted()
+	{
+		Player player = client.getLocalPlayer();
+		return player == null || player.isInteracting() || !resetOrigin.equals(player.getLocalLocation())
+			|| !sidebarVisible();
+	}
+
+	@Subscribe
+	public void onHitsplatApplied(HitsplatApplied event)
+	{
+		if (resetPrompt != null && event.getActor() == client.getLocalPlayer()) { cancelQuickReset(); }
+	}
+
+	private void cancelQuickReset()
+	{
+		if (resetPrompt == null) { return; }
+		prompts.invalidate();
+		if (chatbox.getCurrentInput() == resetPrompt) { chatbox.close(); }
+		resetPrompt = null;
+	}
+
+	private void applyQuickReset()
+	{
+		client.playSoundEffect(2266);
+		// Only edit native values when the in-game filter itself is active.
+		if (PresetRepository.CLIENT.equals(repository.selected())) { clearFilters(FilterControl.RESET); }
+		else if (hasActiveLocks() && FilterControl.RESET.configured(filterLocks.apply(new int[11])))
+		{
+			message("Some filters are locked. Right-click a locked filter and choose Unlock to clear it.");
+		}
+		repository.select(PresetRepository.NONE);
+		worldSortPending = false;
+		queueRefresh();
 	}
 
 	private int quickSelectorHost()
@@ -1045,6 +1104,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 
 	private void closeQuickFilters()
 	{
+		cancelQuickReset();
 		closeQuickSelector();
 		if (quickSearch != null && chatbox.getCurrentInput() == quickSearch) { chatbox.close(); }
 		quickSearch = null;

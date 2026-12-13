@@ -8,6 +8,9 @@ import java.lang.reflect.Proxy;
 import java.util.HashMap;
 import java.util.Map;
 import net.runelite.api.Client;
+import net.runelite.api.Player;
+import net.runelite.api.coords.LocalPoint;
+import net.runelite.api.events.PostClientTick;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.game.chatbox.ChatboxPanelManager;
@@ -24,6 +27,7 @@ public class PresetSaveTest
 	private final WorldFilterPresetsPlugin plugin = new WorldFilterPresetsPlugin();
 	private final Map<String, Runnable> choices = new HashMap<>();
 	private String document;
+	private LocalPoint location = new LocalPoint(100, 100, 0);
 	private final PresetRepository repository = new PresetRepository(PresetTestSupport.codec(), null, value -> document = value);
 	private final Preset target = repository.add("Other", new int[11]).withIcon(2132).withCogVisibility(false);
 	private final Preset source = repository.add("GOTR", RIFT, WorldSortOrder.NUMBER_ASC);
@@ -110,10 +114,27 @@ public class PresetSaveTest
 		assertArrayEquals(GOTR, repository.working());
 		choices.get("No").run();
 		assertArrayEquals(GOTR, repository.working());
+		assertTrue(repository.dirty());
 		choices.clear();
 		requestQuickReset();
 		choices.get("Yes").run();
+		assertEquals(PresetRepository.NONE, repository.selected());
+		assertFalse(repository.dirty());
+		assertArrayEquals(RIFT, repository.find(source.id).filters());
 		assertArrayEquals(new int[11], repository.working());
+	}
+
+	@Test
+	public void movingInvalidatesQuickReset() throws Exception
+	{
+		setup();
+		set("settings", new WorldFilterPresetsConfig() { });
+		requestQuickReset();
+		location = new LocalPoint(228, 100, 0);
+		plugin.onPostClientTick(new PostClientTick());
+		choices.get("Yes").run();
+		assertArrayEquals(GOTR, repository.working());
+		assertTrue(repository.dirty());
 	}
 
 	@Test
@@ -126,6 +147,7 @@ public class PresetSaveTest
 		});
 		requestQuickReset();
 		assertTrue(choices.isEmpty());
+		assertEquals(PresetRepository.NONE, repository.selected());
 		assertArrayEquals(new int[11], repository.working());
 	}
 
@@ -142,12 +164,15 @@ public class PresetSaveTest
 		repository.update(target);
 		repository.edit(GOTR);
 		repository.editSortOrder(WorldSortOrder.PLAYERS_DESC);
+		Player player = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
+			(object, method, args) -> method.getName().equals("isInteracting") ? false : location);
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
 			(object, method, args) ->
 			{
 				switch (method.getName())
 				{
 					case "getVarbitValue": return 0;
+					case "getLocalPlayer": return player;
 					case "getVarcIntValue":
 						switch ((int) args[0])
 						{

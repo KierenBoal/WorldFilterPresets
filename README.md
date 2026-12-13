@@ -5,7 +5,7 @@ Ever find yourself changing your world filters for one thing, then changing them
 ![Quick access to presets from the world hopper cog](md_images/easy_quick_access.jpg)
 ## Quick presets, right click the config cog to swap between presets
 Rapidly configure things directly from the world hopper!
-The **Clear filters** button asks for confirmation in chat before clearing unlocked filters. Turn off **Confirm clearing filters** for one-click clearing.
+The **Clear filters** button discards unsaved edits and switches to **No filters**. Saved presets and filter locks stay intact. Moving, interacting or taking a hit dismisses the confirmation. Turn off **Confirm clearing filters** for one-click clearing.
 ![Quick access to filters from the world hopper](md_images/quick_filters.jpg)
 ## Better search QoL
 You can type acronyms like 'gotr' for [g]uardians [o]f [t]he [r]ift, or 'tfa' for [t]he [f]ractured [a]rchive. This replaces the default search where it only finds worlds that 'start with' your input.
