@@ -388,6 +388,167 @@ public class PresetDropdownTest
 		assertFalse(PresetItemIcons.searchable(placeholder, "cape"));
 	}
 
+	@Test
+	public void quickButtonsFitBesideTheCogWorldNumberAndCloseAtFixedWidth()
+	{
+		HopperSurface hopper = new HopperSurface();
+		List<FilterControl> clicked = new ArrayList<>();
+		WorldFilterButtons buttons = new WorldFilterButtons(hopper.client, clicked::add);
+		WorldFilterPresetsConfig defaults = new WorldFilterPresetsConfig() { };
+		buttons.update(defaults, true, new int[11], null);
+		assertEquals(Arrays.asList(FilterControl.LOCATION, FilterControl.MODE, FilterControl.SEARCH, FilterControl.RESET), hopper.quickControls(buttons));
+		assertEquals("302", hopper.title.api.getText());
+		W search = hopper.hits().get(2);
+		int searchX = search.api.getOriginalX();
+		W magnifier = hopper.top.live().stream().filter(w -> w.api.getSpriteId() == net.runelite.api.SpriteID.BANK_SEARCH).findFirst().get();
+		assertEquals(18, search.api.getWidth());
+		assertEquals(searchX, magnifier.api.getOriginalX());
+		assertEquals(search.api.getOriginalY() + 2, magnifier.api.getOriginalY());
+		assertEquals(16, magnifier.api.getWidth());
+		assertEquals(12, magnifier.api.getHeight());
+		W location = hopper.hits().get(0);
+		W funnel = hopper.top.live().stream().filter(w -> w.api.getSpriteId() == net.runelite.api.gameval.SpriteID.WORLDSWITCHER_FILTER
+			&& w.api.getOriginalX() == location.api.getOriginalX() + 1).findFirst().get();
+		assertEquals(18, location.api.getWidth());
+		assertEquals(15, funnel.api.getWidth());
+		assertEquals(15, funnel.api.getHeight());
+		W corner = hopper.top.live().stream().filter(w -> w.api.getSpriteId() == 1141 && w.api.getOriginalX() == searchX).findFirst().get();
+		assertEquals(6, corner.api.getWidth());
+		assertEquals(6, corner.api.getHeight());
+		assertFalse(corner.api.getSpriteTiling());
+		W edge = hopper.top.live().stream().filter(w -> w.api.getSpriteId() == 1142 && w.api.getOriginalX() == searchX + 6).findFirst().get();
+		assertTrue(edge.api.getSpriteTiling());
+
+		buttons.update(new WorldFilterPresetsConfig()
+		{
+			@Override public boolean quickFilterMembership() { return true; }
+		}, true, new int[11], null);
+		assertEquals(Arrays.asList(FilterControl.values()), hopper.quickControls(buttons));
+		int previousRight = hopper.cog.api.getWidth();
+		for (W control : hopper.hits())
+		{
+			assertTrue(control.api.getOriginalX() > previousRight);
+			previousRight = control.api.getOriginalX() + control.api.getWidth();
+			control.op(1);
+		}
+		assertEquals(Arrays.asList(FilterControl.values()), clicked);
+		assertTrue(previousRight < hopper.title.api.getOriginalX());
+		assertTrue(hopper.title.api.getOriginalX() + hopper.title.api.getWidth() < hopper.close.api.getRelativeX());
+
+		hopper.close.api.setOriginalX(124);
+		buttons.update(defaults, true, new int[11], null);
+		W narrowMagnifier = hopper.top.live().stream().filter(w -> w.api.getSpriteId() == net.runelite.api.SpriteID.BANK_SEARCH).findFirst().get();
+		assertEquals(11, narrowMagnifier.api.getHeight());
+		assertTrue(hopper.top.live().stream().anyMatch(w -> w.api.getSpriteId() == net.runelite.api.gameval.SpriteID.WORLDSWITCHER_FILTER
+			&& w.api.getHeight() == narrowMagnifier.api.getHeight() + 3));
+
+		hopper.world = 327;
+		buttons.update(defaults, true, new int[11], null);
+		assertEquals("327", hopper.title.api.getText());
+		buttons.update(new WorldFilterPresetsConfig()
+		{
+			@Override public boolean quickFilterLocation() { return false; }
+			@Override public boolean quickFilterMode() { return false; }
+			@Override public boolean quickFilterSearch() { return false; }
+			@Override public boolean quickFilterReset() { return false; }
+		}, true, new int[11], null);
+		assertEquals("Current world - 327", hopper.title.api.getText());
+		assertEquals(1, hopper.top.live().size());
+		assertSame(hopper.other.api, hopper.top.api.getChild(0));
+	}
+
+	@Test
+	public void resetColorAndPadlocksUpdateOnBothWidgetSurfaces()
+	{
+		HopperSurface hopper = new HopperSurface();
+		WorldFilterButtons buttons = new WorldFilterButtons(hopper.client, ignored -> { });
+		WorldFilterPresetsConfig settings = new WorldFilterPresetsConfig() { };
+		int[] location = {0, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+		FilterLocks locks = new FilterLocks();
+		locks.lock(FilterControl.LOCATION, location);
+		buttons.update(settings, true, location, locks);
+		List<W> hits = hopper.hits();
+		W reset = hits.get(3);
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1150, hits.get(0).api.getOriginalX()));
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1141, hits.get(1).api.getOriginalX()));
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1141, hits.get(2).api.getOriginalX()));
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1150, reset.api.getOriginalX()));
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1430, reset.api.getOriginalX() + reset.api.getWidth() - 10));
+		assertTrue(hopper.hasVisiblePadlock(hopper.top));
+		assertTrue(hopper.hasVisiblePadlock(hopper.popup));
+
+		// The cache rebuilds each popup button's children when a filter changes.
+		hopper.popupLocation.children = new Widget[0];
+		buttons.update(settings, true, location, locks);
+		assertTrue(hopper.hasVisiblePadlock(hopper.popup));
+		buttons.update(settings, true, new int[11], null);
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1141, hits.get(0).api.getOriginalX()));
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1141, reset.api.getOriginalX()));
+		assertTrue(hopper.hasSpriteAt(hopper.top, 1434, reset.api.getOriginalX() + reset.api.getWidth() - 10));
+		assertFalse(hopper.hasVisiblePadlock(hopper.top));
+		assertFalse(hopper.hasVisiblePadlock(hopper.popup));
+	}
+
+	private static final class HopperSurface
+	{
+		final W top = new W(null);
+		final W title = new W(top);
+		final W cog = new W(top);
+		final W close = new W(top);
+		final W other = top.create(0, WidgetType.GRAPHIC);
+		final W popup = new W(null);
+		final W popupLocation = new W(popup);
+		final Map<Integer, W> widgets = new HashMap<>();
+		final Client client;
+		int world = 302;
+
+		HopperSurface()
+		{
+			top.api.setOriginalWidth(187).setOriginalHeight(22);
+			title.api.setText("Current world - 302");
+			cog.api.setOriginalWidth(22);
+			close.api.setOriginalX(165).setOriginalWidth(22);
+			popupLocation.api.setOriginalX(98).setOriginalWidth(34);
+			widgets.put(InterfaceID.Worldswitcher.TOP, top);
+			widgets.put(InterfaceID.Worldswitcher.TITLE, title);
+			widgets.put(InterfaceID.Worldswitcher.OPTIONS, cog);
+			widgets.put(InterfaceID.Worldswitcher.CLOSE, close);
+			widgets.put(InterfaceID.WorldswitcherOptions.TOP, popup);
+			widgets.put(InterfaceID.WorldswitcherOptions.FILTER_COUNTRY, popupLocation);
+			client = proxy(Client.class, (method, args) ->
+			{
+				if (method.equals("getWorld")) { return world; }
+				W widget = method.equals("getWidget") ? widgets.get((int) args[0]) : null;
+				return widget == null ? null : widget.api;
+			});
+		}
+
+		List<W> hits()
+		{
+			List<W> hits = new ArrayList<>();
+			for (W widget : top.live()) { if (widget.actions.containsKey(0)) { hits.add(widget); } }
+			return hits;
+		}
+
+		List<FilterControl> quickControls(WorldFilterButtons buttons)
+		{
+			List<FilterControl> controls = new ArrayList<>();
+			for (W hit : hits()) { controls.add(buttons.quickControl(hit.index)); }
+			return controls;
+		}
+
+		boolean hasVisiblePadlock(W row)
+		{
+			return row.live().stream().anyMatch(widget -> widget.api.getSpriteId() == net.runelite.api.SpriteID.BANK_PLACEHOLDERS_LOCK
+				&& !widget.api.isHidden());
+		}
+
+		boolean hasSpriteAt(W row, int sprite, int x)
+		{
+			return row.live().stream().anyMatch(widget -> widget.api.getSpriteId() == sprite && widget.api.getOriginalX() == x);
+		}
+	}
+
 	private interface Call { Object invoke(String method, Object[] args); }
 	@SuppressWarnings("unchecked")
 	private static <T> T proxy(Class<T> type, Call call)
@@ -481,6 +642,9 @@ public class PresetDropdownTest
 			if (method.startsWith("set") && args.length == 1) { props.put(method.substring(3), args[0]); return api; }
 			if (method.equals("getWidth")) { return props.get("OriginalWidth"); }
 			if (method.equals("getHeight")) { return props.get("OriginalHeight"); }
+			if (method.equals("getRelativeX")) { return props.get("OriginalX"); }
+			if (method.equals("getRelativeY")) { return props.get("OriginalY"); }
+			if (method.equals("isHidden")) { return props.get("Hidden"); }
 			if (method.equals("getText")) { return props.getOrDefault("Text", ""); }
 			if (method.equals("getCanvasLocation"))
 			{

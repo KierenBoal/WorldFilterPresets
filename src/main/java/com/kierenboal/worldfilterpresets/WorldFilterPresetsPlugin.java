@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.List;
 import java.util.Collections;
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 import com.google.inject.Provides;
 import net.runelite.api.ChatMessageType;
 import net.runelite.client.events.ConfigChanged;
@@ -41,11 +42,11 @@ import net.runelite.client.ui.overlay.tooltip.TooltipManager;
 public class WorldFilterPresetsPlugin extends Plugin
 {
 	private static final String GROUP = "worldfilterpresets";
+	private static final String LOCKS_KEY = "filterLocks";
 	private static final int[] MASKS = {VarbitID.WORLDSWITCHER_FILTER_MEMBER, VarbitID.WORLDSWITCHER_FILTER_COUNTRY,
 		VarbitID.WORLDSWITCHER_FILTER_THEME};
 	// The sixth character uses legacy varc 212 in the native search scripts.
 	private static final int[] SEARCH = {1157, 1158, 1159, 1160, 1161, 212, 1162, 1163};
-	private static final int[] ALL = new int[11];
 	private static final int REBUILD = 892;
 	private static final int REFRESH = 891;
 	private static final int CHECKBOX = 7292;
@@ -83,6 +84,8 @@ public class WorldFilterPresetsPlugin extends Plugin
 	private final PresetClipboard clipboard = new PresetClipboard();
 	private final PresetPrompts prompts = new PresetPrompts();
 	private PresetRepository repository;
+	private FilterLocks filterLocks = new FilterLocks();
+	private WorldFilterButtons filterButtons;
 	private volatile PresetDropdown dropdown;
 	private volatile WidgetNode quickSelector;
 	private int quickSelectorHost;
@@ -124,6 +127,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 	// Unlike prompt sessions, startup notifications survive the initial LOGIN_SCREEN transition.
 	private volatile int messageSession;
 	private int scopedScript = -1;
+	private int[] scopedFilters;
 	private int[] originalMasks;
 	private final Map<Integer, Object> originalSearch = new HashMap<>();
 
@@ -167,6 +171,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 			fuzzySearchSupported = hasScriptSignature(NATIVE_FILTER_PREDICATE, 0xfea377c)
 				&& hasScriptSignature(7329, 0x958a3744);
 			supported = true;
+			filterButtons = new WorldFilterButtons(client, this::clickQuickButton);
 			restoreSelection();
 			refresh();
 			return true;
@@ -188,9 +193,8 @@ public class WorldFilterPresetsPlugin extends Plugin
 		keyManager.unregisterKeyListener(escapeListener);
 		clientThread.invoke(() ->
 		{
-			restoreScope();
 			reset();
-			removeHeader();
+			filterButtons = null;
 			refresh();
 			supported = false;
 		});
@@ -198,11 +202,13 @@ public class WorldFilterPresetsPlugin extends Plugin
 
 	private void reset()
 	{
+		restoreScope();
 		refreshQueued = false;
 		closeQuickFilters();
 		messageSession++;
 		prompts.invalidate();
 		removeHeader();
+		if (filterButtons != null) { filterButtons.clear(); }
 		session++;
 	}
 
@@ -227,6 +233,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 			prompts.invalidate();
 			session++;
 			removeHeader();
+			if (filterButtons != null) { filterButtons.clear(); }
 		}
 		else if (event.getGameState() == GameState.LOGGED_IN)
 		{
@@ -236,6 +243,15 @@ public class WorldFilterPresetsPlugin extends Plugin
 
 	private void restoreSelection()
 	{
+		try
+		{
+			filterLocks = FilterLocks.load(config.getConfiguration(GROUP, LOCKS_KEY));
+		}
+		catch (IllegalArgumentException | IllegalStateException | ArithmeticException | JsonParseException ex)
+		{
+			filterLocks = new FilterLocks();
+			log.warn("Unable to read saved world filter locks", ex);
+		}
 		try
 		{
 			repository = new PresetRepository(codec, config.getConfiguration(GROUP, "presets"),
@@ -252,10 +268,48 @@ public class WorldFilterPresetsPlugin extends Plugin
 		}
 	}
 
-	private int[] effectiveFilters()
+	private int[] baseFilters()
 	{
 		int[] working = repository.working();
 		return working == null ? readFilters() : working;
+	}
+
+	private int[] effectiveFilters()
+	{
+		int[] base = baseFilters();
+		return hasActiveLocks() ? filterLocks.apply(base) : base;
+	}
+
+	private boolean hasActiveLocks()
+	{
+		return !filterLocks.isEmpty() && settings.enableFilterLocks();
+	}
+
+	private boolean isLocked(FilterControl filter)
+	{
+		return filterLocks.contains(filter) && settings.enableFilterLocks();
+	}
+
+	private boolean canEdit(FilterControl filter)
+	{
+		if (!isLocked(filter)) { return true; }
+		reportLocked(filter);
+		return false;
+	}
+
+	private void reportLocked(FilterControl filter)
+	{
+		String name = filter == FilterControl.SEARCH ? "Search" : filter.label + " filter";
+		message(name + " is locked. Right-click the filter and choose Unlock.");
+	}
+
+	private void setFilterLocked(FilterControl filter, boolean locked)
+	{
+		if (!settings.enableFilterLocks() || isLocked(filter) == locked) { return; }
+		if (locked) { filterLocks.lock(filter, effectiveFilters()); }
+		else { filterLocks.unlock(filter); }
+		config.setConfiguration(GROUP, LOCKS_KEY, filterLocks.store());
+		queueRefresh();
 	}
 
 	private void save(String id)
@@ -263,7 +317,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 		Preset preset = repository.find(id);
 		if (preset != null)
 		{
-			repository.update(preset.withFilters(effectiveFilters()).withSortOrder(repository.workingSortOrder()));
+			repository.update(preset.withFilters(baseFilters()).withSortOrder(repository.workingSortOrder()));
 			updateHeader();
 		}
 	}
@@ -393,6 +447,53 @@ public class WorldFilterPresetsPlugin extends Plugin
 		return values;
 	}
 
+	private void writeFilterEdits(int[] previous, int[] updated)
+	{
+		int[] working = repository.working();
+		for (FilterControl filter : FilterControl.values())
+		{
+			int end = filter.offset + filter.length;
+			if (isLocked(filter))
+			{
+				if (!Arrays.equals(previous, filter.offset, end, updated, filter.offset, end)) { reportLocked(filter); }
+				continue;
+			}
+			for (int i = filter.offset; i < end; i++)
+			{
+				if (updated[i] == previous[i]) { continue; }
+				if (working != null) { working[i] = updated[i]; }
+				else if (i < MASKS.length) { client.setVarbit(MASKS[i], updated[i]); }
+				else { client.setVarcIntValue(SEARCH[i - MASKS.length], updated[i]); }
+			}
+		}
+		if (working != null) { repository.edit(working); }
+	}
+
+	private void clearFilters(FilterControl filter)
+	{
+		int[] previous = effectiveFilters();
+		int[] updated = previous.clone();
+		boolean keptLockedFilters = false;
+		for (FilterControl control : FilterControl.values())
+		{
+			if (control == FilterControl.RESET || filter != FilterControl.RESET && filter != control) { continue; }
+			if (isLocked(control)) { keptLockedFilters |= control.configured(previous); }
+			else { Arrays.fill(updated, control.offset, control.offset + control.length, 0); }
+		}
+		writeFilterEdits(previous, updated);
+		if (keptLockedFilters)
+		{
+			message("Some filters are locked. Right-click a locked filter and choose Unlock to clear it.");
+		}
+	}
+
+	private void resetFilters()
+	{
+		client.playSoundEffect(2266);
+		clearFilters(FilterControl.RESET);
+		queueRefresh();
+	}
+
 	private WorldSortOrder currentWorldSort()
 	{
 		if (!worldSortKnown)
@@ -490,21 +591,19 @@ public class WorldFilterPresetsPlugin extends Plugin
 			}
 		}
 		if (scopedScript != -1) { return; }
-		int[] values = null;
-		if (id == REBUILD)
-		{
-			values = repository.working();
-		}
-		else if (repository.working() != null && (id == CHECKBOX || id == COMMIT_SEARCH || id == SELECTOR
+		if (id == REBUILD || id == CHECKBOX || id == COMMIT_SEARCH || id == SELECTOR
 			|| id == FILTER_BUTTON || id == WORLD_SWITCHER_FILTERS_INIT_BUTTON
-			|| id == WORLD_SWITCHER_FILTER_SEARCH_REFRESH || id == WORLD_SWITCHER_LIST_SEARCH_REFRESH))
+			|| id == WORLD_SWITCHER_FILTER_SEARCH_REFRESH || id == WORLD_SWITCHER_LIST_SEARCH_REFRESH)
 		{
-			values = repository.working();
-		}
-		if (values != null)
-		{
+			int[] working = repository.working();
+			boolean locked = hasActiveLocks();
+			if (working == null && !locked) { return; }
+			int[] nativeFilters = readFilters();
+			int[] base = working == null ? nativeFilters : working;
+			int[] values = locked ? filterLocks.apply(base) : base;
 			scopedScript = id;
-			originalMasks = Arrays.copyOf(readFilters(), MASKS.length);
+			scopedFilters = values;
+			originalMasks = Arrays.copyOf(nativeFilters, MASKS.length);
 			for (int i = 0; i < MASKS.length; i++)
 			{
 				client.setVarbit(MASKS[i], values[i]);
@@ -526,11 +625,10 @@ public class WorldFilterPresetsPlugin extends Plugin
 		boolean edited = id == CHECKBOX || id == COMMIT_SEARCH;
 		if (id == scopedScript)
 		{
-			if (edited)
-			{
-				repository.edit(readFilters());
-			}
+			int[] previous = scopedFilters;
+			int[] updated = edited ? readFilters() : null;
 			restoreScope();
+			if (edited) { writeFilterEdits(previous, updated); }
 		}
 		if (edited && running && supported) { queueRefresh(); }
 		if (id == 227 || id == 747)
@@ -548,6 +646,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 		if ((quickSelector != null || quickSearch != null) && !sidebarVisible()) { closeQuickFilters(); }
 		else if (quickSelector != null && !quickSelectorLinked()) { closeQuickSelector(); }
 		applyPendingWorldSort();
+		updateFilterButtons();
 		if (dropdown != null)
 		{
 			Widget frame = client.getWidget(InterfaceID.WorldswitcherOptions.FRAME);
@@ -584,6 +683,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 		});
 		originalSearch.clear();
 		scopedScript = -1;
+		scopedFilters = null;
 	}
 
 	private void restoreQuickCategory()
@@ -634,7 +734,18 @@ public class WorldFilterPresetsPlugin extends Plugin
 				replayRefresh(id, 7282, 8);
 			}
 			updateHeader();
+			updateFilterButtons();
 		}
+	}
+
+	private void updateFilterButtons()
+	{
+		if (!running || !supported || repository == null || filterButtons == null) { return; }
+		if (filterButtons.visible())
+		{
+			filterButtons.update(settings, quickSelectorSupported, effectiveFilters(), hasActiveLocks() ? filterLocks : null);
+		}
+		else { filterButtons.clear(); }
 	}
 
 	private void replayRefresh(int widgetId, int script, int length)
@@ -715,16 +826,26 @@ public class WorldFilterPresetsPlugin extends Plugin
 			return;
 		}
 		if (repository == null) { return; }
+		FilterControl button = FilterControl.forPopup(id);
+		if (button != null && !canEdit(button))
+		{
+			event.consume();
+			return;
+		}
 		Object[] args = widget.getOnOpListener();
 		boolean quick = quickSelector != null;
-		if (!quick && repository.working() == null) { return; }
+		if (!quick && repository.working() == null && !hasActiveLocks()) { return; }
 		if (id == InterfaceID.WorldswitcherFilter.OPTIONS && listener(args, CHECKBOX, 10))
 		{
 			event.consume();
+			FilterControl filter = FilterControl.forSelector(quick ? quickCategory : selectorCategory());
+			if (filter != null && !canEdit(filter)) { return; }
 			WidgetNode selector = quickSelector;
 			dispatch(session, () ->
 			{
-				if (quickSelector == selector && client.getWidget(id) != null && !widget.isHidden())
+				Widget options = client.getWidget(id);
+				if (quickSelector == selector && options != null && options.getChild(widget.getIndex()) == widget && !widget.isHidden()
+					&& (filter == null || canEdit(filter)))
 				{
 					runListener(widget, args, 1);
 				}
@@ -733,22 +854,15 @@ public class WorldFilterPresetsPlugin extends Plugin
 		else if (id == InterfaceID.WorldswitcherOptions.RESET && listener(args, 489, 3))
 		{
 			event.consume();
-			repository.edit(ALL);
-			queueRefresh();
+			resetFilters();
 		}
 		else if (id == InterfaceID.WorldswitcherFilter.CLEAR && listener(args, 489, 3))
 		{
 			event.consume();
-			int category = quick ? quickCategory : selectorCategory();
-			if (category >= 1 && category <= MASKS.length)
+			FilterControl filter = FilterControl.forSelector(quick ? quickCategory : selectorCategory());
+			if (filter != null && canEdit(filter))
 			{
-				if (repository.working() == null) { client.setVarbit(MASKS[category - 1], 0); }
-				else
-				{
-					int[] working = repository.working();
-					working[category - 1] = 0;
-					repository.edit(working);
-				}
+				clearFilters(filter);
 				WidgetNode selector = quickSelector;
 				dispatch(session, () ->
 				{
@@ -797,6 +911,17 @@ public class WorldFilterPresetsPlugin extends Plugin
 		return sidebar != null && !sidebar.isHidden();
 	}
 
+	private void clickQuickButton(FilterControl button)
+	{
+		dispatch(session, () ->
+		{
+			if (!sidebarVisible() || !button.enabled(settings)) { return; }
+			if (button.isSelector()) { openQuickSelector(button.selectorCategory()); }
+			else if (button == FilterControl.SEARCH) { openQuickSearch(); }
+			else { resetFilters(); }
+		});
+	}
+
 	private int quickSelectorHost()
 	{
 		Widget configFrame = client.getWidget(InterfaceID.WorldswitcherOptions.FRAME);
@@ -814,6 +939,8 @@ public class WorldFilterPresetsPlugin extends Plugin
 	private void openQuickSelector(int category)
 	{
 		if (!quickSelectorSupported || prompts.pending() || !sidebarVisible()) { return; }
+		FilterControl filter = FilterControl.forSelector(category);
+		if (filter == null || !canEdit(filter)) { return; }
 		closeQuickSelector();
 		int host = quickSelectorHost();
 		if (host < 0 || client.getWidget(host) == null || client.getComponentTable().get(host) != null) { return; }
@@ -837,7 +964,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 			}
 			universe.setOnDialogAbortListener((Object[]) null);
 			fader.setOnTimerListener((Object[]) null);
-			fader.setOpacity(150);
+			fader.setOpacity(host == InterfaceID.WorldswitcherOptions.POPUP ? 150 : 255);
 			fader.setOnClickListener((JavaScriptCallback) event -> dismissQuickSelector());
 			done.setOnOpListener((JavaScriptCallback) event -> dismissQuickSelector());
 			client.playSoundEffect(2266);
@@ -882,7 +1009,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 
 	private void openQuickSearch()
 	{
-		if (prompts.pending() || !sidebarVisible()) { return; }
+		if (prompts.pending() || !sidebarVisible() || !canEdit(FilterControl.SEARCH)) { return; }
 		closeQuickSelector();
 		long ticket = prompts.begin();
 		ChatboxTextInput input = chatbox.openTextInput("Enter a search term, or leave blank:")
@@ -894,7 +1021,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 					message("World search terms can contain up to " + PresetCodec.SEARCH_LENGTH + " characters.");
 					return false;
 				}
-				finish(ticket, () -> client.runScript(COMMIT_SEARCH, value));
+				finish(ticket, () -> { if (canEdit(FilterControl.SEARCH)) { client.runScript(COMMIT_SEARCH, value); } });
 				return true;
 			});
 		input.onClose(() ->
@@ -931,9 +1058,13 @@ public class WorldFilterPresetsPlugin extends Plugin
 	@Subscribe
 	public void onConfigChanged(ConfigChanged event)
 	{
-		if (GROUP.equals(event.getGroup()) && !"presets".equals(event.getKey()))
+		if (GROUP.equals(event.getGroup()) && !"presets".equals(event.getKey()) && !LOCKS_KEY.equals(event.getKey()))
 		{
-			if ("allowFuzzySearch".equals(event.getKey())) { dispatch(session, this::refresh); }
+			if ("allowFuzzySearch".equals(event.getKey()) || "enableFilterLocks".equals(event.getKey()))
+			{
+				dispatch(session, this::refresh);
+			}
+			else if (event.getKey().startsWith("quickFilter")) { dispatch(session, this::updateFilterButtons); }
 			else { clientThread.invokeLater(() -> { if (dropdown != null) { dropdown.close(); updateHeader(); } }); }
 		}
 	}
@@ -1094,6 +1225,7 @@ public class WorldFilterPresetsPlugin extends Plugin
 				if (!settings.hideCogPresetMenu()) { addCogEntries(client.getMenu(), i, repository.cogEntries(), 0); }
 				break;
 			}
+			if (settings.enableFilterLocks() && addLockEntry(entry, i)) { break; }
 			int category = quickFilterCategory(entry.getParam1());
 			if (category != 0 && "Sort".equals(entry.getOption()))
 			{
@@ -1111,6 +1243,33 @@ public class WorldFilterPresetsPlugin extends Plugin
 				break;
 			}
 		}
+	}
+
+	private boolean addLockEntry(MenuEntry entry, int index)
+	{
+		int id = entry.getParam1();
+		boolean quick = id == InterfaceID.Worldswitcher.TOP;
+		int child = quick ? entry.getParam0() : -1;
+		FilterControl filter = quick && filterButtons != null ? filterButtons.quickControl(child) : FilterControl.forPopup(id);
+		if (filter == null || filter == FilterControl.RESET || !filter.action().equals(entry.getOption())) { return false; }
+		boolean lock = !isLocked(filter);
+		int generation = session;
+		client.getMenu().createMenuEntry(index).setOption(lock ? "Lock" : "Unlock")
+			.setTarget(entry.getTarget()).setType(MenuAction.RUNELITE)
+			.onClick(ignored -> dispatch(generation, () ->
+			{
+				if (quick)
+				{
+					if (filterButtons == null || filterButtons.quickControl(child) != filter) { return; }
+				}
+				else
+				{
+					Widget widget = client.getWidget(id);
+					if (widget == null || widget.isHidden()) { return; }
+				}
+				setFilterLocked(filter, lock);
+			}));
+		return true;
 	}
 
 	private void addCogEntries(Menu menu, int index, List<String> ids, int start)

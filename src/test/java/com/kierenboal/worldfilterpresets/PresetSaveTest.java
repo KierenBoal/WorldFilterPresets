@@ -81,6 +81,26 @@ public class PresetSaveTest
 		assertTrue(repository.dirty());
 	}
 
+	@Test
+	public void savingTheDraftKeepsItsUnderlyingValuesWhileUpdateCopiesTheLockedView() throws Exception
+	{
+		setup();
+		Field locksField = plugin.getClass().getDeclaredField("filterLocks");
+		locksField.setAccessible(true);
+		FilterLocks locks = (FilterLocks) locksField.get(plugin);
+		locks.lock(FilterControl.LOCATION, new int[11]);
+		locks.lock(FilterControl.SEARCH, RIFT);
+		set("settings", new WorldFilterPresetsConfig() { });
+
+		activate(source.id);
+		assertArrayEquals(GOTR, repository.find(source.id).filters());
+		assertFalse(repository.dirty());
+		activate(target.id);
+		choices.get("Yes").run();
+		assertArrayEquals(RIFT, repository.find(target.id).filters());
+		assertArrayEquals(GOTR, repository.find(source.id).filters());
+	}
+
 	private void setup() throws Exception
 	{
 		repository.update(target);

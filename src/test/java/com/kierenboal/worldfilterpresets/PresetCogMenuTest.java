@@ -120,13 +120,43 @@ public class PresetCogMenuTest
 		}
 	}
 
+	@Test
+	public void popupLockMenuPreservesTheNativePrimaryAction() throws Exception
+	{
+		PresetRepository repository = new PresetRepository(PresetTestSupport.codec(), null, value -> { });
+		FilterLocks locks = new FilterLocks();
+		locks.lock(FilterControl.LOCATION, new int[11]);
+		for (FilterControl filter : FilterControl.values())
+		{
+			M menu = new M();
+			MenuEntry primary = menu.api.createMenuEntry(0).setOption(filter.action()).setParam1(filter.popupWidget);
+			populate(repository, new WorldFilterPresetsConfig() { }, menu, locks);
+			assertSame(primary, menu.entries.get(menu.entries.size() - 1));
+			if (filter == FilterControl.RESET) { assertEquals(1, menu.entries.size()); }
+			else { assertEquals(filter == FilterControl.LOCATION ? "Unlock" : "Lock", menu.entries.get(0).getOption()); }
+		}
+		M disabled = new M();
+		disabled.api.createMenuEntry(0).setOption("Search").setParam1(InterfaceID.WorldswitcherOptions.SEARCH);
+		populate(repository, new WorldFilterPresetsConfig()
+		{
+			@Override public boolean enableFilterLocks() { return false; }
+		}, disabled, locks);
+		assertEquals(1, disabled.entries.size());
+	}
+
 	private M populate(PresetRepository repository, WorldFilterPresetsConfig settings, M menu) throws Exception
+	{
+		return populate(repository, settings, menu, new FilterLocks());
+	}
+
+	private M populate(PresetRepository repository, WorldFilterPresetsConfig settings, M menu, FilterLocks locks) throws Exception
 	{
 		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
 			(object, method, args) -> method.getName().equals("getMenu") ? menu.api : null);
 		WorldFilterPresetsPlugin plugin = new WorldFilterPresetsPlugin();
 		set(plugin, "repository", repository); set(plugin, "client", client);
 		set(plugin, "settings", settings);
+		set(plugin, "filterLocks", locks);
 		set(plugin, "running", true); set(plugin, "supported", true);
 		set(plugin, "quickSelectorSupported", true);
 		MenuOpened event = new MenuOpened(); event.setMenuEntries(menu.api.getMenuEntries());

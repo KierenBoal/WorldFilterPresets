@@ -4,15 +4,22 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import net.runelite.api.Client;
+import net.runelite.api.GameState;
+import net.runelite.api.Player;
 import net.runelite.api.ScriptEvent;
 import net.runelite.api.ScriptEventBuilder;
 import net.runelite.api.events.ScriptPostFired;
 import net.runelite.api.events.ScriptPreFired;
+import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
+import net.runelite.client.callback.ClientThread;
 import org.junit.Test;
 import static org.junit.Assert.*;
 
@@ -23,7 +30,9 @@ public class PresetListenerTest
 	private final WorldFilterPresetsPlugin plugin = new WorldFilterPresetsPlugin();
 	private final Map<Integer, Integer> masks = new HashMap<>();
 	private final Map<Integer, Object> search = new HashMap<>();
-	private final Widget widget = proxy(Widget.class, (object, method, args) -> null);
+	private final Widget widget = proxy(Widget.class, (object, method, args) -> method.getName().equals("isHidden") ? false : null);
+	private final Player player = proxy(Player.class, (object, method, args) -> null);
+	private final List<String> messages = new ArrayList<>();
 	private final Object[] arguments = {891, 123};
 	private Widget source;
 	private int operation = -1;
@@ -161,6 +170,101 @@ public class PresetListenerTest
 	}
 
 	@Test
+	public void restoringTheNativeScopeKeepsOnlyUnlockedEditsToInGameFilters() throws Exception
+	{
+		setup(() -> { });
+		PresetRepository repository = (PresetRepository) get("repository");
+		repository.select(PresetRepository.CLIENT);
+		FilterLocks locks = (FilterLocks) get("filterLocks");
+		locks.lock(FilterControl.LOCATION, new int[11]);
+		masks.put(MASKS[1], 12);
+		plugin.onScriptPreFired(new ScriptPreFired(7292));
+		assertEquals(Integer.valueOf(0), masks.get(MASKS[1]));
+		masks.put(MASKS[1], 4);
+		masks.put(MASKS[2], 6);
+		plugin.onScriptPostFired(new ScriptPostFired(7292));
+		assertEquals(Integer.valueOf(12), masks.get(MASKS[1]));
+		assertEquals(Integer.valueOf(6), masks.get(MASKS[2]));
+		assertTrue(messages.get(0).contains("Location filter is locked. Right-click the filter and choose Unlock."));
+		assertEquals(-1, search.get(212));
+		assertFalse(search.containsKey(1160));
+
+		plugin.onScriptPreFired(new ScriptPreFired(7330));
+		search.put(1157, 28);
+		plugin.onScriptPostFired(new ScriptPostFired(7330));
+		assertEquals(28, search.get(1157));
+		assertEquals(-1, search.get(212));
+	}
+
+	@Test
+	public void switchingPresetsAndUnlockingUseEachPresetsUnderlyingFilters() throws Exception
+	{
+		setup(() -> { });
+		PresetRepository repository = (PresetRepository) get("repository");
+		Preset withoutRegion = repository.find(repository.selected());
+		int[] filters = {0, 1503, 0, 17, 25, 30, 28, 0, 0, 0, 0};
+		Preset aussie = repository.add("Aussie GOTR", filters);
+		FilterLocks locks = (FilterLocks) get("filterLocks");
+		locks.lock(FilterControl.LOCATION, new int[11]);
+		locks.lock(FilterControl.SEARCH, filters);
+		Method effectiveFilters = plugin.getClass().getDeclaredMethod("effectiveFilters");
+		effectiveFilters.setAccessible(true);
+
+		assertEquals(0, ((int[]) effectiveFilters.invoke(plugin))[1]);
+		assertFalse(repository.dirty());
+		repository.select(withoutRegion.id);
+		assertEquals("gotr", WorldActivitySearch.decode((int[]) effectiveFilters.invoke(plugin)));
+		repository.select(PresetRepository.NONE);
+		assertEquals("gotr", WorldActivitySearch.decode((int[]) effectiveFilters.invoke(plugin)));
+
+		repository.select(aussie.id);
+		set("settings", new WorldFilterPresetsConfig()
+		{
+			@Override public boolean enableFilterLocks() { return false; }
+		});
+		assertEquals(1503, ((int[]) effectiveFilters.invoke(plugin))[1]);
+		set("settings", new WorldFilterPresetsConfig() { });
+		assertEquals(0, ((int[]) effectiveFilters.invoke(plugin))[1]);
+		locks.unlock(FilterControl.LOCATION);
+		assertArrayEquals(filters, (int[]) effectiveFilters.invoke(plugin));
+		assertFalse(repository.dirty());
+	}
+
+	@Test
+	public void resetClearsUnlockedFiltersAndPreservesTheUnderlyingLockedValues() throws Exception
+	{
+		setup(() -> { });
+		PresetRepository repository = (PresetRepository) get("repository");
+		int[] filters = {1, 1503, 3, 17, 25, 30, 28, 0, 0, 0, 0};
+		Preset preset = repository.add("Aussie GOTR", filters);
+		FilterLocks locks = (FilterLocks) get("filterLocks");
+		int[] locked = {0, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+		locks.lock(FilterControl.LOCATION, locked);
+		locks.lock(FilterControl.SEARCH, locked);
+		Method reset = plugin.getClass().getDeclaredMethod("resetFilters");
+		reset.setAccessible(true);
+		reset.invoke(plugin);
+
+		assertArrayEquals(new int[]{0, 1503, 0, 17, 25, 30, 28, 0, 0, 0, 0}, repository.working());
+		assertArrayEquals(locked, locks.apply(repository.working()));
+		assertArrayEquals(filters, repository.find(preset.id).filters());
+		assertTrue(repository.dirty());
+		assertTrue(messages.get(0).contains("Some filters are locked."));
+	}
+
+	@Test
+	public void openingLockedSearchFromAHopperShortcutShowsHowToUnlock() throws Exception
+	{
+		setup(() -> { });
+		FilterLocks locks = (FilterLocks) get("filterLocks");
+		locks.lock(FilterControl.SEARCH, new int[11]);
+		Method search = plugin.getClass().getDeclaredMethod("openQuickSearch");
+		search.setAccessible(true);
+		search.invoke(plugin);
+		assertTrue(messages.get(0).contains("Search is locked. Right-click the filter and choose Unlock."));
+	}
+
+	@Test
 	public void failingScriptRestoresNativeFiltersAndSearch() throws Exception
 	{
 		verifyScopeRestored(true);
@@ -227,6 +331,12 @@ public class PresetListenerTest
 				case "setVarbit": masks.put((int) args[0], (int) args[1]); return null;
 				case "getVarcIntValue": return search.getOrDefault((int) args[0], 0);
 				case "getVarcMap": return search;
+				case "setVarcIntValue": search.put((int) args[0], args[1]); return null;
+				case "playSoundEffect": return null;
+				case "getWidget": return (int) args[0] == InterfaceID.Worldswitcher.UNIVERSE ? widget : null;
+				case "getGameState": return GameState.LOGGED_IN;
+				case "getLocalPlayer": return player;
+				case "addChatMessage": messages.add((String) args[2]); return null;
 				case "getObjectStack": return objectStack;
 				case "getObjectStackSize": return objectStack.length;
 				case "getIntStack": return intStack;
@@ -237,6 +347,12 @@ public class PresetListenerTest
 		PresetRepository repository = new PresetRepository(PresetTestSupport.codec(), null, ignored -> { });
 		repository.add("Preset", new int[11]);
 		set("client", client); set("repository", repository);
+		set("settings", new WorldFilterPresetsConfig() { });
+		set("clientThread", new ClientThread()
+		{
+			@Override public void invokeLater(Runnable action) { }
+			@Override public void invokeLater(BooleanSupplier action) { action.getAsBoolean(); }
+		});
 		set("running", true); set("supported", true);
 	}
 

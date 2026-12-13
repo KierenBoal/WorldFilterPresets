@@ -22,4 +22,28 @@ public interface WorldFilterPresetsConfig extends Config
 	@ConfigItem(keyName = "allowFuzzySearch", name = "Allow fuzzy search",
 		description = "Also match activity initials, such as gotr for Guardians of the Rift or tt for Temple Trekking", position = 4)
 	default boolean allowFuzzySearch() { return true; }
+
+	@ConfigItem(keyName = "quickFilterMembership", name = "Quick filter membership button",
+		description = "Show the membership filter in the world hopper header", position = 5)
+	default boolean quickFilterMembership() { return false; }
+
+	@ConfigItem(keyName = "quickFilterLocation", name = "Quick filter location button",
+		description = "Show the location filter in the world hopper header", position = 6)
+	default boolean quickFilterLocation() { return true; }
+
+	@ConfigItem(keyName = "quickFilterMode", name = "Quick filter mode button",
+		description = "Show the mode filter in the world hopper header", position = 7)
+	default boolean quickFilterMode() { return true; }
+
+	@ConfigItem(keyName = "quickFilterSearch", name = "Quick filter search button",
+		description = "Show the search button in the world hopper header", position = 8)
+	default boolean quickFilterSearch() { return true; }
+
+	@ConfigItem(keyName = "quickFilterReset", name = "Quick filter reset button",
+		description = "Show the clear filters button in the world hopper header", position = 9)
+	default boolean quickFilterReset() { return true; }
+
+	@ConfigItem(keyName = "enableFilterLocks", name = "Enable filter locks",
+		description = "Right-click filters to lock their values across presets", position = 10)
+	default boolean enableFilterLocks() { return true; }
 }

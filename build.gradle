@@ -39,6 +39,17 @@ tasks.register('run', JavaExec) {
 	mainClass = pluginMainClass
 
 	jvmArgs "-ea"
+	if (providers.gradleProperty('disableHardwareAcceleration').isPresent()) {
+		systemProperty 'sun.java2d.d3d', 'false'
+		systemProperty 'sun.java2d.opengl', 'false'
+		def localAppData = providers.environmentVariable('LOCALAPPDATA').orNull
+		if (localAppData != null) {
+			def runeLiteJava = new File(localAppData, 'RuneLite/jre/bin/java.exe')
+			if (runeLiteJava.isFile()) {
+				executable = runeLiteJava.absolutePath
+			}
+		}
+	}
 	args "--developer-mode", "--debug"
 }
 
