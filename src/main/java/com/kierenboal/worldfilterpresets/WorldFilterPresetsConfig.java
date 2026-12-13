@@ -43,7 +43,11 @@ public interface WorldFilterPresetsConfig extends Config
 		description = "Show the clear filters button in the world hopper header", position = 9)
 	default boolean quickFilterReset() { return true; }
 
+	@ConfigItem(keyName = "confirmClearingFilters", name = "Confirm clearing filters",
+		description = "Ask before clearing filters with the world hopper header button", position = 10)
+	default boolean confirmClearingFilters() { return true; }
+
 	@ConfigItem(keyName = "enableFilterLocks", name = "Enable filter locks",
-		description = "Right-click filters to lock their values across presets", position = 10)
+		description = "Right-click filters to lock their values across presets", position = 11)
 	default boolean enableFilterLocks() { return true; }
 }

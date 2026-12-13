@@ -101,6 +101,42 @@ public class PresetSaveTest
 		assertArrayEquals(GOTR, repository.find(source.id).filters());
 	}
 
+	@Test
+	public void quickResetRequiresYesByDefault() throws Exception
+	{
+		setup();
+		set("settings", new WorldFilterPresetsConfig() { });
+		requestQuickReset();
+		assertArrayEquals(GOTR, repository.working());
+		choices.get("No").run();
+		assertArrayEquals(GOTR, repository.working());
+		choices.clear();
+		requestQuickReset();
+		choices.get("Yes").run();
+		assertArrayEquals(new int[11], repository.working());
+	}
+
+	@Test
+	public void quickResetCanSkipConfirmation() throws Exception
+	{
+		setup();
+		set("settings", new WorldFilterPresetsConfig()
+		{
+			@Override public boolean confirmClearingFilters() { return false; }
+		});
+		requestQuickReset();
+		assertTrue(choices.isEmpty());
+		assertArrayEquals(new int[11], repository.working());
+	}
+
+	private void requestQuickReset() throws Exception
+	{
+		set("refreshQueued", true);
+		Method reset = plugin.getClass().getDeclaredMethod("requestQuickReset");
+		reset.setAccessible(true);
+		reset.invoke(plugin);
+	}
+
 	private void setup() throws Exception
 	{
 		repository.update(target);

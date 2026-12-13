@@ -918,8 +918,18 @@ public class WorldFilterPresetsPlugin extends Plugin
 			if (!sidebarVisible() || !button.enabled(settings)) { return; }
 			if (button.isSelector()) { openQuickSelector(button.selectorCategory()); }
 			else if (button == FilterControl.SEARCH) { openQuickSearch(); }
-			else { resetFilters(); }
+			else { requestQuickReset(); }
 		});
+	}
+
+	private void requestQuickReset()
+	{
+		if (prompts.pending()) { return; }
+		if (settings.confirmClearingFilters())
+		{
+			confirm("Clear all unlocked world filters?", false, this::resetFilters);
+		}
+		else { resetFilters(); }
 	}
 
 	private int quickSelectorHost()
